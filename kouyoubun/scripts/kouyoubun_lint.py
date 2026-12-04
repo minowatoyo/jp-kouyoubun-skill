@@ -105,7 +105,7 @@ def preprocess(src: str) -> str:
 _OPEN = "「（『("
 _CLOSE = "」）』)"
 _RE_HEADING = re.compile(r"^\s*#")
-_RE_BULLET = re.compile(r"^\s*(?:[-*+]\s|・|[0-9０-９]+[.．](?![0-9０-９]))")
+_RE_BULLET = re.compile(r"^\s*(?:[-*+]\s|[・○◯●◎■□◆◇▪▫※]|[0-9０-９]+[.．](?![0-9０-９]))")
 _RE_TABLE_ROW = re.compile(r"^\s*\|")
 
 
@@ -478,6 +478,19 @@ def fn_k1(ctx: Ctx, rule: Rule) -> List[Hit]:
     return hits
 
 
+def fn_n8(ctx: Ctx, rule: Rule) -> List[Hit]:
+    """N8: 半角英字と全角英字の両方がある。件数だけを 1 件で報告する。"""
+    half = [m.start() for m in re.finditer("[A-Za-z]", ctx.clean) if m.start() not in ctx.foreign]
+    full = [m.start() for m in re.finditer("[Ａ-Ｚａ-ｚ]", ctx.clean)]
+    if not half or not full:
+        return []
+    minor = full if len(full) < len(half) else half
+    name = "全角" if minor is full else "半角"
+    sugg = ("英字の全角・半角を統一する（半角 %d 字、全角 %d 字。少ない方は%s、行: %s）"
+            % (len(half), len(full), name, _fmt_lines(ctx.lines_of(minor))))
+    return [Hit(minor[0], minor[0] + 1, sugg, advice=True)]
+
+
 def fn_n6(ctx: Ctx, rule: Rule) -> List[Hit]:
     """N6: 半角数字と全角数字の両方がある。件数だけを 1 件で報告する。"""
     half = [m.start() for m in re.finditer("[0-9]", ctx.clean)]
@@ -597,8 +610,8 @@ def classify_sentences(sents: List[Sentence]):
     keitai: List[Sentence] = []
     joutai: List[Sentence] = []
     for s in sents:
-        if s.term == "？" or _RE_QLINE.match(s.body):
-            continue  # 問いの文（Ｑ＆Ａの質問など）は、文体の混在に数えない
+        if s.term in "？！" and s.term or _RE_QLINE.match(s.body):
+            continue  # 問いの文（Ｑ＆Ａの質問など）と、「！」で終わる呼び掛け・標語は、文体の混在に数えない
         b = re.sub(r"[かねよ]$", "", s.body.rstrip())
         if _RE_KEITAI.search(b):
             keitai.append(s)
@@ -756,7 +769,7 @@ def _y4_sugg(t, m):
 
 
 def _y6_sugg(t, m):
-    return "できる" if t == "することができ" else "（削る）"
+    return {"することができ": "できる", "することが可能": "できる"}.get(t, "（削る）")
 
 
 def _y11_sugg(t, m):
@@ -832,6 +845,8 @@ RULES: List[Rule] = [
          pattern="(?<![%s])(?:%s)" % (JA, _alt(H23_DICT)), sugg=mapping(H23_DICT)),
     Rule("H24", "判断", "Ⅰ-1(3)", pattern=r"ご(?=[一-龥]{2})", prof="○−−", sugg="御"),
     Rule("H25", "必須", "訓令 1（2）イ", pattern=_alt(H25_DICT), sugg=mapping(H25_DICT)),
+    Rule("H26", "必須", "Ⅰ-2", pattern=r"問い合せ|問合わせ",
+         sugg="問い合わせ（公用文の名詞は「問合せ」）"),
 
     # ---- N: 数字（Ⅰ-4）
     Rule("N1", "必須", "Ⅰ-4-ケ", pattern=r"[0-9０-９]+[ \t]?[ヶヵケカ箇](?:月|所|国|年|条|村)",
@@ -846,9 +861,10 @@ RULES: List[Rule] = [
          sugg=_n4_sugg),
     Rule("N5", "必須", "Ⅰ-4-カ", pattern=r"(?<![0-9０-９.,])[0-9０-９]つ(?!き)", prof="○○判",
          sugg=_n5_sugg),
-    Rule("N6", "判断", "Ⅰ-4-エ", kind="func", fn=fn_n6),
+    Rule("N6", "推奨", "Ⅰ-4-エ", kind="func", fn=fn_n6),
     Rule("N7", "推奨", "Ⅰ-4-ア", pattern=r"(?:[一二三四五六七八九十〇]+(?:年|月|日|時|分)){2,}",
          sugg="算用数字（横書き）", advice=True),
+    Rule("N8", "推奨", "Ⅰ-6-エ", kind="func", fn=fn_n8),
 
     # ---- P: 符号（Ⅰ-5、Ⅰ-6）
     Rule("P1", "必須", "Ⅰ-5", kind="func", fn=fn_p1),
@@ -888,7 +904,7 @@ RULES: List[Rule] = [
                  r"|違和感を感じ",
          sugg=_y4_sugg),
     Rule("Y5", "判断", "Ⅱ-5-ウ（ア）", pattern=_alt(Y5_DICT), sugg=mapping(Y5_DICT)),
-    Rule("Y6", "推奨", "Ⅱ-5-ウ（イ）", pattern="することができ|ということになる|であるということ",
+    Rule("Y6", "推奨", "Ⅱ-5-ウ（イ）", pattern="することができ|することが可能|ということになる|であるということ",
          sugg=_y6_sugg),
     Rule("Y7", "判断", "Ⅱ-5-ウ（イ）", pattern=r"を実施(?:する|した|して|し、|します|しました)",
          sugg="「～する」（例: 調査を実施した→調査した）", advice=True),
@@ -897,6 +913,8 @@ RULES: List[Rule] = [
          sugg="肯定の形に", advice=True),
     Rule("Y9", "推奨", "Ⅱ-6-ウ", pattern="ございます|ございました", prof="−○○",
          sugg="です・ます", advice=True),
+    Rule("Y15", "推奨", "Ⅱ-6-ウ", pattern="(?<=[さわかがまらたなば])せていただ[きくけこい]", prof="−○○",
+         sugg="「～します」など（過度の敬語）", advice=True),
     Rule("Y10", "判断", "Ⅱ-6-ウ", pattern="申します|参ります|御利用たまわ|賜[りわ]", prof="−○○",
          sugg="敬語を控えめに", advice=True),
     Rule("Y11", "必須", "Ⅲ-1-オ",

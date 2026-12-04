@@ -59,8 +59,8 @@ def test_規則の表は1規則1項目():
 
 def test_仕様の規則IDが全てある():
     want = ("K1 K2 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15 H16 H17 H18 H19 H20 H21 "
-            "H22 H23 H24 H25 N1 N2 N3 N4 N5 N6 N7 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
-            "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 S1 S1b S2 S3 S4 S5 S6 S7").split()
+            "H22 H23 H24 H25 H26 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
+            "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 Y15 S1 S1b S2 S3 S4 S5 S6 S7").split()
     assert sorted(want) == sorted(L.RULE_IDS)
 
 
@@ -344,7 +344,7 @@ def test_N5_standardは必須_plainは判断():
 
 def test_N6_半角と全角の混在():
     fs = get("定員は10人、予備は２人。", "N6")
-    assert len(fs) == 1 and fs[0].severity == "判断"
+    assert len(fs) == 1 and fs[0].severity == "推奨"
     assert not hit("定員は10人、予備は2人。", "N6")
     assert not hit("定員は１０人、予備は２人。", "N6")
 
@@ -829,3 +829,42 @@ def test_s4_ignores_ka_questions():
     # 「ですか」「ますか」は、敬体のまま数える
     t2 = "申請はできますか。\n申請は不要である。手続は窓口で行う。\n"
     assert hit(t2, "S4", "plain")
+
+
+# --- 50 点の実文書の添削で見つけた点の回帰試験 ---------------------------------
+
+def test_maru_bullet_not_counted_for_s4():
+    t = "審査の結果を公表します。次のとおりです。\n○Ａ大学は、審査を継続する。\n○Ｂ大学は、採否を決定する。\n"
+    assert not hit(t, "S4", "standard")
+
+
+def test_n8_latin_width_mix():
+    assert hit("ＰＤＦ形式とPDF形式があります。\n", "N8", "plain")
+    assert not hit("PDF形式とWord形式があります。\n", "N8", "plain")
+    assert get("ＰＤＦ形式とPDF形式があります。\n", "N8", "plain")[0].severity == "推奨"
+
+
+def test_n6_is_recommended():
+    assert get("令和８年4月10日まで。\n", "N6", "plain")[0].severity == "推奨"
+
+
+def test_h26_toiawase():
+    assert hit("お問い合せください。\n", "H26", "plain")
+    assert hit("お問合わせはこちら。\n", "H26", "plain")
+    assert not hit("お問い合わせください。\n", "H26", "plain")
+    assert not hit("問合せ先\n", "H26", "strict")
+
+
+def test_y6_kanou():
+    f = get("選択することが可能です。\n", "Y6", "plain")
+    assert f and "できる" in f[0].suggestion
+
+
+def test_y15_saseteitadaku():
+    assert hit("使わせていただきます。\n", "Y15", "plain")
+    assert not hit("使わせていただきます。\n", "Y15", "strict")
+
+
+def test_s4_ignores_exclamations():
+    t = "体操の動画を公開しています。ぜひ御覧ください。\n一緒に踊って、県を盛り上げよう！\n"
+    assert not hit(t, "S4", "plain")
