@@ -32,10 +32,12 @@
 python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard 文書.md
 python3 kouyoubun/scripts/kouyoubun_lint.py --profile plain --format json 文書.md
 cat 文書.md | python3 kouyoubun/scripts/kouyoubun_lint.py --profile strict -
+python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md --fix-log 記録.json 文書.md
 ```
 
 - `--profile`: `strict`（原則型）／`standard`（標準型）／`plain`（やさしい型）。
 - `--format`: `text`（既定）／`json`。`--no-kanji`: 表外漢字の点検を省く。`--max-sentence N`: 長い文の目安の字数。
+- `--fix OUT`: 置換が一意に決まる直し（`下さい→ください`、`3ヶ月→3か月` など。一覧は `kouyoubun/DESIGN.md` の 2.6）と、混在の統一（多い方へ）だけを当てた全文を、OUT に書く。入力は書き換えない。何度かけても、結果は同じ。`--fix-log LOG` で、当てた変更を JSON で記録する。標準出力は、直した後に残った指摘。改行（CRLF・LF）は、行ごとに保つ。「 」『 』の中は触らない。数字・英字の字幅は、全角→半角の向きだけで、全角 1 桁・半角 2 桁以上の使い分けや、全角の大文字の略語は、混在としない。`--changes 元 後 [--fix-log LOG]` は、2 つの文書の差分を、行ごとの変更の記録（JSON）にする。`--kind speech` は、発言の記録（会見録など）として、用語・敬語・文体・文の長さの指摘を、判断にする（既定は、標題の語などで自動）。
 
 出力の例（`行:桁 [区分] 規則 「該当」 → 直し方 （建議の項番）`）:
 

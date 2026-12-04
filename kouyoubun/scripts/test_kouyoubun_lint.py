@@ -60,7 +60,7 @@ def test_規則の表は1規則1項目():
 def test_仕様の規則IDが全てある():
     want = ("K1 K2 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15 H16 H17 H18 H19 H20 H21 "
             "H22 H23 H24 H25 H26 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
-            "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 Y15 S1 S1b S2 S3 S4 S5 S6 S7").split()
+            "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 Y15 Y16 Y17 S1 S1b S2 S3 S4 S5 S6 S7").split()
     assert sorted(want) == sorted(L.RULE_IDS)
 
 
@@ -75,9 +75,9 @@ def test_常用漢字の一覧は2136字():
 def test_K1_当たる_直し案に改ざん():
     fs = get("改竄を防ぐ。", "K1")
     assert len(fs) == 1
-    assert fs[0].text == "竄"
-    assert "改ざん" in fs[0].suggestion
-    assert fs[0].severity == "判断"
+    assert fs[0].text == "改竄"  # 辞書の語（表のエ）は、語ごとに、必須で、直し案は一つ
+    assert fs[0].suggestion == "改ざん"
+    assert fs[0].severity == "必須" and fs[0].fixable
 
 
 def test_K1_当たらない():
@@ -87,7 +87,7 @@ def test_K1_当たらない():
 def test_K1_同じ字は1件にまとめ_出現行を列挙():
     fs = get("改竄を防ぐ。\n\n改竄は許さない。", "K1")
     assert len(fs) == 1
-    assert "1" in fs[0].suggestion and "3" in fs[0].suggestion
+    assert "1" in fs[0].note and "3" in fs[0].note
     assert fs[0].line == 1
 
 
@@ -344,6 +344,9 @@ def test_N5_standardは必須_plainは判断():
 
 def test_N6_半角と全角の混在():
     fs = get("定員は10人、予備は２人。", "N6")
+    fs = get("定員は10人、予備は２人。", "N6")
+    assert len(fs) == 0  # 全角は 1 桁だけ・半角は 2 桁以上は、使い分けがそろっている
+    fs = get("定員は10人、予備は2人、あと３人。", "N6")
     assert len(fs) == 1 and fs[0].severity == "推奨"
     assert not hit("定員は10人、予備は2人。", "N6")
     assert not hit("定員は１０人、予備は２人。", "N6")
@@ -698,7 +701,8 @@ def test_出力_JSONとして読める():
     assert set(d["summary"]) == {"必須", "推奨", "判断"}
     assert sum(d["summary"].values()) == len(d["findings"])
     for f in d["findings"]:
-        assert set(f) == {"line", "col", "rule", "severity", "text", "suggestion", "ref"}
+        assert set(f) == {"line", "col", "rule", "severity", "text", "suggestion", "ref", "fixable"}
+    assert d["kind"] == "normal"
     h1 = [f for f in d["findings"] if f["rule"] == "H1"][0]
     assert (h1["line"], h1["col"]) == (3, 4)
     assert t.split("\n")[2][h1["col"] - 1:h1["col"] + 3] == "て下さい"
@@ -839,13 +843,14 @@ def test_maru_bullet_not_counted_for_s4():
 
 
 def test_n8_latin_width_mix():
-    assert hit("ＰＤＦ形式とPDF形式があります。\n", "N8", "plain")
+    assert hit("Ｗｏｒｄ形式とPDF形式があります。\n", "N8", "plain")
     assert not hit("PDF形式とWord形式があります。\n", "N8", "plain")
-    assert get("ＰＤＦ形式とPDF形式があります。\n", "N8", "plain")[0].severity == "推奨"
+    assert not hit("ＰＤＦ形式とPDF形式があります。\n", "N8", "plain")  # 全角は頭文字の略語だけ
+    assert get("Ｗｏｒｄ形式とPDF形式があります。\n", "N8", "plain")[0].severity == "推奨"
 
 
 def test_n6_is_recommended():
-    assert get("令和８年4月10日まで。\n", "N6", "plain")[0].severity == "推奨"
+    assert get("令和８年4月10日まで。\n", "N6", "plain")[0].severity == "推奨"  # 半角に 1 桁がある
 
 
 def test_h26_toiawase():
@@ -882,3 +887,529 @@ def test_n4_unit_hyakuman_not_flagged():
     assert not hit("予算は5百万円です。", "N4")
     assert hit("料金は3百円です。", "N4")
     assert hit("会費は2千円です。", "N4")
+
+
+# ---------------------------------------------------------------------------
+# --fix（自動修正）。入力は、全て合成の文
+# ---------------------------------------------------------------------------
+
+def fix(text, profile="standard"):
+    return L.fix_text(text, profile)
+
+
+# 規則ごとの置換: (規則 ID, 直す前, 直した後)
+FIX_CASES = [
+    ("H1", "書類を提出して下さい。\n", "書類を提出してください。\n"),
+    ("H1", "お待ち下さい。\n", "お待ちください。\n"),
+    ("H2", "確認して頂く。\n", "確認していただく。\n"),
+    ("H6", "利用が出来る。\n", "利用ができる。\n"),
+    ("H7", "担当者が居る。\n", "担当者がいる。\n"),
+    ("H10", "従って、延期する。\n", "したがって、延期する。\n"),
+    ("H10", "尚、詳細は別に定める。\n", "なお、詳細は別に定める。\n"),
+    ("H14", "周知の為に配布する。\n", "周知のために配布する。\n"),
+    ("H17", "次の様に定める。\n", "次のように定める。\n"),
+    ("H19", "実施すると共に、報告する。\n", "実施するとともに、報告する。\n"),
+    ("H20", "色々な意見がある。\n", "いろいろな意見がある。\n"),
+    ("H21", "漏れる虞がある。\n", "漏れるおそれがある。\n"),
+    ("H21", "調査し、且つ、報告する。\n", "調査し、かつ、報告する。\n"),
+    ("H22", "報告および連絡。\n", "報告及び連絡。\n"),
+    ("H25", "可成り遅れた。\n", "かなり遅れた。\n"),
+    ("N1", "期間は3ヶ月とする。\n", "期間は3か月とする。\n"),
+    ("N1", "会場は３カ所ある。\n", "会場は３か所ある。\n"),
+    ("N2", "期間は三ヶ月とする。\n", "期間は三箇月とする。\n"),
+    ("N3", "費用は12000円とする。\n", "費用は12,000円とする。\n"),
+    ("N4", "費用は5千円とする。\n", "費用は5,000円とする。\n"),
+    ("N5", "方法は2つある。\n", "方法は二つある。\n"),
+    ("P2", "本件は承認された．次に進む。\n", "本件は承認された。次に進む。\n"),
+]
+
+
+@pytest.mark.parametrize("rule,before,after", FIX_CASES)
+def test_fix_規則ごとの置換(rule, before, after):
+    out, log = fix(before)
+    assert out == after
+    assert [e["rule"] for e in log] == [rule]
+    assert log[0]["level"] == "必須"
+    assert log[0]["ref"] == next(r.ref for r in L.RULES if r.id == rule)
+
+
+def test_fix_規則の一覧は_全て必須_助言でない_明示の定数():
+    by_id = {r.id: r for r in L.RULES}
+    for rid in L.AUTOFIX:
+        r = by_id[rid]
+        assert not r.advice, rid
+        assert any(r.severity_for(p) == "必須" for p in L.PROFILES), rid
+    # 入れないと決めた規則
+    for rid in ("K1", "K2", "S1b", "S4", "G1", "Y11", "H4", "H15", "H16", "H26", "P4", "P7"):
+        assert rid not in L.AUTOFIX, rid
+    for r in L.RULES:
+        if r.id[0] in "KSGY":
+            assert r.id not in L.AUTOFIX
+        if r.sev != "必須" and all(c in "○−" for c in r.prof):
+            assert r.id not in L.AUTOFIX, r.id
+    assert set(L.AUTOFIX_UNIFY) == {"P1", "N6", "N8"}
+
+
+def test_fix_直さない語():
+    for t in ("法に則って進める。\n", "矢張り遅れた。\n", "如何に対応するか。\n"):
+        assert fix(t)[0] == t
+    # 判断の区分の規則は、直さない
+    for t in ("実際に見て来る。\n", "彼は有無を言わせない。\n", "他にもある。\n", "コンピュータを使う。\n"):
+        assert fix(t)[0] == t
+
+
+def test_fix_型で必須でない規則は_直さない():
+    assert fix("報告および連絡。\n", "plain")[0] == "報告および連絡。\n"
+    assert fix("会議は三ヶ月ごと。\n", "plain")[0] == "会議は三ヶ月ごと。\n"
+
+
+def test_fix_冪等():
+    src = ("# 案内\n提出して下さい。利用が出来る。尚、費用は12000円、5千円、3ヶ月、２つ。\n"
+           "従って、実施すると共に報告する。色々あるが、可成りの数。\n"
+           "会場は１２か所、3件、ＡＢＣとabc、、，\n")
+    out, log = fix(src)
+    assert log
+    out2, log2 = fix(out)
+    assert log2 == []
+    assert out2 == out
+    # CLI でも同じ
+    # （CLI の冪等は、下の別の試験で確かめる）
+
+
+def test_fix_冪等_置換で混在が生じる文書():
+    # 全角数字の文書で、N3 が半角のコンマ区切りを作る。統一が、また全角にそろえる
+    src = "費用は１２０００円、定員は３４５人、期間は１２か月、会場は５か所。\n"
+    out, _ = fix(src)
+    out2, log2 = fix(out)
+    assert log2 == [] and out2 == out
+    # 全角が多数なので、統一はしない（全角→半角の向きだけ。半角→全角にはそろえない）
+
+
+def test_fix_点検しない範囲は触らない():
+    src = ("```\n提出して下さい。出来る。3ヶ月。12000円\n```\n"
+           "> 引用の中の下さい。出来る\n"
+           "コードは `出来る` と `3ヶ月`、URL は https://example.com/出来る/下さい です。\n"
+           "<!-- 下さい 出来る -->\n"
+           "[参照](https://example.com/下さい)\n")
+    out, log = fix(src)
+    assert log == []
+    assert out == src
+
+
+def test_fix_点検しない範囲を_またぐ該当は触らない():
+    src = "お待ち`コード`下さい。\n"
+    assert fix(src)[0] == src
+
+
+def test_fix_そろっている文書は触らない():
+    for src in ("読点は、全て、これです。\n", "数は、１２３と４５６です。\n",
+                "Ａｂｃ、ＤＥＦ、ｇｈｉ。\n", "数は 123 と 456。 ABC と abc。\n",
+                "読点は，全て，これです。数は１２。\n"):
+        out, log = fix(src)
+        assert out == src, src
+        assert log == []
+
+
+def test_fix_読点の統一は_多い方へ():
+    out, log = fix("一、二、三，四。\n")
+    assert out == "一、二、三、四。\n"
+    assert [(e["rule"], e["before"], e["after"], e["level"]) for e in log] == \
+        [("P1", "，", "、", "推奨")]
+    out, log = fix("一，二，三、四。\n")
+    assert out == "一，二，三，四。\n"
+    assert [(e["before"], e["after"]) for e in log] == [("、", "，")]
+
+
+def test_fix_同数のときは_読点は____数字は半角_英字は半角():
+    assert fix("一、二，三。\n")[0] == "一、二、三。\n"
+    assert fix("数は１と2です。\n")[0] == "数は1と2です。\n"
+    assert fix("記号はＡｂとcdです。\n")[0] == "記号はAbとcdです。\n"
+
+
+def test_fix_数字と英字の統一は_半角へだけ():
+    out, log = fix("定員は12人、さらに３人、あるいは4人。\n")
+    assert out == "定員は12人、さらに3人、あるいは4人。\n"
+    assert [e["rule"] for e in log] == ["N6"]
+    # 全角が多数: 直さない（指摘は残る）
+    src = "定員は１２人、さらに３人、あるいは4人。\n"
+    out, log = fix(src)
+    assert out == src and log == []
+    assert hit(src, "N6")
+    # 全角の英字が大文字だけ（頭文字の略語）: 混在としない
+    src = "記号はＡとＢとＣとdです。\n"
+    out, log = fix(src)
+    assert out == src and log == []
+    assert not hit(src, "N8")
+    # 全角に小文字がある: 混在。半角が多い方へ
+    out, log = fix("記号はＡｂとcdとefです。\n")
+    assert out == "記号はAbとcdとefです。\n"
+    assert [e["rule"] for e in log] == ["N8", "N8"]
+
+
+def test_fix_全角1桁_半角2桁以上は_使い分けがそろっている():
+    for src in ("定員は10人、予備は２人、会場は３か所。\n",
+                "令和８年度の定員は120人、予備は３人。\n"):
+        out, log = fix(src)
+        assert out == src and log == []
+        assert not hit(src, "N6")
+
+
+def test_fix_英数字の一まとまりに_字幅の混在を作らない():
+    out, _ = fix("Ａ4判、Ｈ27.12、容量は２６４ＫＢ、図３と4と5。\n")
+    assert "A4判" in out and "H27.12" in out and "264KB" in out
+    # 混在としない文書では、触らない（頭文字の略語と、半角 2 桁以上）
+    src = "Ｈ27.12の資料、ＰＡＺ、ＦＡＸ 03-1234-5678。\n"
+    out, log = fix(src)
+    assert out == src and log == []
+    # 冪等
+    out, _ = fix("Ａ4判、Ｈ27.12、容量は２６４ＫＢ、図３と4と5。\n")
+    out2, log2 = fix(out)
+    assert out2 == out and log2 == []
+
+
+def test_fix_鉤括弧の中は_触らない_数にも入れない():
+    src = "報告は「出来なくなります」と述べた。\n"
+    out, log = fix(src)
+    assert out == src and log == []
+    assert hit(src, "H6")  # 指摘は残る
+    # 「 」の中の全角数字・英字・読点は、統一の対象外、数にも入れない
+    src = "定員は１２人、予備は１３人。「Ｈ２７，Ａ１」と「ｘ，ｙ」。\n"
+    assert fix(src)[0] == src
+    assert not hit("会場は10人と20人、「３」。\n", "N6")
+    # 閉じていない括弧は、保護しない
+    out, _ = fix("「提出して下さい。\n")
+    assert out == "「提出してください。\n"
+    # Markdown のリンクの表示文字列
+    src = "[出来る手引き](https://example.com/a)を見る。\n"
+    assert fix(src)[0] == src
+    # 入れ子は、外側の対で決める
+    src = "「外『出来る』も出来る」と出来る。\n"
+    assert fix(src)[0] == "「外『出来る』も出来る」とできる。\n"
+
+
+def test_fix_番号付き箇条書の番号と_htmlのタグは_全角にしない():
+    src = "1. 手順は１２３人、４５６件、７８９台。\n<br>数は1と２と３と４。\n"
+    out, _ = fix(src)
+    assert out.startswith("1. ")
+    assert "<br>" in out
+    assert out == src  # 全角が多数なので、そろえない
+
+
+def test_fix_冪等_新しい統一():
+    for src in ("Ａ4判と２６４ＫＢ、図３と4と5と6。\n", "Ｈ２７.１２と10と11と12。\n",
+                "「出来る」と出来る。Ａｂとcdと「Ｘｙ」。\n"):
+        out, _ = fix(src)
+        out2, log2 = fix(out)
+        assert out2 == out and log2 == [], src
+
+
+def test_fix_行数と並びを変えない():
+    src = ("# 見出し 下さい\n\n本文は、これ，です。出来る。\n\n- 項目\n- 12000円\n\n"
+           "| a | b |\n|---|---|\n| 出来る | 3ヶ月 |\n\n末尾")
+    out, log = fix(src)
+    assert out.count("\n") == src.count("\n")
+    assert len(out.split("\n")) == len(src.split("\n"))
+    assert log
+
+
+def test_fix_記録の件数と差分が合う():
+    src = ("第一段落です。提出して下さい。\n\n"
+           "費用は12000円、期間は3ヶ月。\n"
+           "利用が出来る。尚、確認する。\n")
+    out, log = fix(src)
+    a, b = src.split("\n"), out.split("\n")
+    changed = [i + 1 for i in range(len(a)) if a[i] != b[i]]
+    assert sorted(set(e["line"] for e in log)) == changed
+    import difflib
+    n = 0
+    for x, y in zip(a, b):
+        n += sum(1 for op in difflib.SequenceMatcher(None, x, y, autojunk=False).get_opcodes()
+                 if op[0] != "equal")
+    # 「尚、」→「なお、」は、1 件の記録で、差分は 1 か所。同じ語句の連続はない
+    assert n == len(log)
+    for e in log:
+        assert e["before"] in a[e["line"] - 1]
+        assert e["after"] in b[e["line"] - 1]
+    assert set(log[0]) == {"line", "before", "after", "rule", "ref", "level"}
+
+
+def test_fix_入力を書き換えない():
+    src = "提出して下さい。\n"
+    keep = src
+    fix(src)
+    assert src == keep
+
+
+def test_fix_残った指摘を_直した後の文書で出す(tmp_path):
+    inp = tmp_path / "in.md"
+    out = tmp_path / "out.md"
+    log = tmp_path / "log.json"
+    inp.write_text("# 案内\n\n提出して下さい。改竄を防ぐ。\n3ヶ月ごと。\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, SCRIPT, "--profile", "standard", "--fix", str(out),
+                        "--fix-log", str(log), "--format", "json", str(inp)],
+                       capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    data = json.loads(r.stdout)
+    rules = [f["rule"] for f in data["findings"]]
+    assert "H1" not in rules and "N1" not in rules
+    assert "K1" in rules  # 自動では直さない
+    fixed = out.read_text(encoding="utf-8")
+    assert "してください" in fixed and "3か月" in fixed and "改竄" in fixed
+    entries = json.loads(log.read_text(encoding="utf-8"))
+    assert sorted(e["rule"] for e in entries) == ["H1", "N1"]
+    # 入力は、そのまま
+    assert "下さい" in inp.read_text(encoding="utf-8")
+    # もう一度かけると、変更は 0 件
+    out2 = tmp_path / "out2.md"
+    log2 = tmp_path / "log2.json"
+    r2 = subprocess.run([sys.executable, SCRIPT, "--fix", str(out2), "--fix-log", str(log2),
+                         str(out)], capture_output=True, text=True, encoding="utf-8")
+    assert r2.returncode == 0
+    assert json.loads(log2.read_text(encoding="utf-8")) == []
+    assert out2.read_text(encoding="utf-8") == fixed
+
+
+def test_fix_cli_text形式と標準入力():
+    r = subprocess.run([sys.executable, SCRIPT, "--fix", os.devnull, "-"],
+                       input="提出して下さい。\n".encode("utf-8"), capture_output=True)
+    assert r.returncode == 0
+    assert "H1" not in r.stdout.decode("utf-8")
+    assert "合計: 必須 0 件" in r.stdout.decode("utf-8")
+
+
+def test_fix_cli_crlfは戻す(tmp_path):
+    inp = tmp_path / "in.txt"
+    out = tmp_path / "out.txt"
+    inp.write_bytes("一行目です。\r\n提出して下さい。\r\n".encode("utf-8"))
+    subprocess.run([sys.executable, SCRIPT, "--fix", str(out), str(inp)], capture_output=True)
+    assert out.read_bytes() == "一行目です。\r\n提出してください。\r\n".encode("utf-8")
+
+
+def test_fix_cli_引数の誤り(tmp_path):
+    inp = tmp_path / "in.txt"
+    inp.write_text("本文です。\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, SCRIPT, "--fix-log", str(tmp_path / "l.json"), str(inp)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2
+    r = subprocess.run([sys.executable, SCRIPT, "--fix", str(inp), str(inp)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2
+    assert inp.read_text(encoding="utf-8") == "本文です。\n"
+
+
+def test_fix_部品を混ぜた文書でも_冪等で行数が変わらない():
+    import random
+    frag = ["提出して下さい。", "利用が出来る。", "尚、", "従って、", "12000円", "５千円", "３ヶ月",
+            "三か月", "２つ", "１２個", "abc", "ＡＢＣ", "、", "，", "．", "。", "\n", "\n\n", "1. ",
+            "> 引用 出来る\n", "`出来る`", "http://a/出来る ", "色々", "矢張り", "報告および連絡",
+            "虞", "の様に", "ると共に", "の為に", "123", "４５６", "これは本文です。", "本文である。"]
+    rnd = random.Random(1)
+    for _ in range(300):
+        t = "".join(rnd.choice(frag) for _ in range(rnd.randint(3, 25)))
+        for prof in L.PROFILES:
+            out, _ = fix(t, prof)
+            out2, log2 = fix(out, prof)
+            assert log2 == [] and out2 == out, (t, prof)
+            assert out.count("\n") == t.count("\n")
+
+
+# ---------------------------------------------------------------------------
+# 添削のブレを減らす仕組み・第 2 版（SPEC_bure2 の (c)）。入力は、全て合成の文
+# ---------------------------------------------------------------------------
+
+def _cli_fix(tmp_path, data: bytes, profile="standard"):
+    inp = tmp_path / "in.txt"
+    out = tmp_path / "out.txt"
+    inp.write_bytes(data)
+    r = subprocess.run([sys.executable, SCRIPT, "--profile", profile, "--fix", str(out), str(inp)],
+                       capture_output=True)
+    assert r.returncode == 0, r.stderr
+    return out.read_bytes()
+
+
+@pytest.mark.parametrize("name,data", [
+    ("crlf", "一行目です。\r\n提出して下さい。\r\n三行目。\r\n"),
+    ("lf", "一行目です。\n提出して下さい。\n三行目。\n"),
+    ("混在", "一行目です。\r\n提出して下さい。\n三行目。\r\n四行目。\n"),
+    ("末尾に改行なし", "一行目です。\r\n提出して下さい。\n末尾"),
+])
+def test_fix_cli_改行は行ごとに保つ(tmp_path, name, data):
+    out = _cli_fix(tmp_path, data.encode("utf-8"))
+    want = data.replace("提出して下さい", "提出してください").encode("utf-8")
+    assert out == want
+    # 変更のない行は、バイト単位で同じ
+    a, b = data.encode("utf-8").split(b"\n"), out.split(b"\n")
+    assert len(a) == len(b)
+    assert [x for x, y in zip(a, b) if x == y] == [x for x in a if "下さい".encode("utf-8") not in x]
+
+
+def test_split_join_eol():
+    for t in ("a\r\nb\nc\r\n", "a", "", "\n\n", "a\rb\r\nc"):
+        norm, eols = L.split_eol(t)
+        assert "\r" not in norm
+        assert L.join_eol(norm, eols) == t
+
+
+def test_N6_全角1桁_半角2桁以上は混在としない_コンマ付きは1つ():
+    assert not hit("令和８年度の定員は120人、予算は1,000万円。\n", "N6")
+    assert hit("令和８年度の定員は12人、予算は1,000万円、枠は５つ、あと7人。\n", "N6")  # 半角の 1 桁
+    assert hit("定員は１２人、予備は3人。\n", "N6")  # 全角の 2 桁
+
+
+def test_N8_全角が大文字だけなら混在としない():
+    assert not hit("ＰＡＺとＦＡＸとPDF。\n", "N8")
+    assert hit("Ｗｅｂとweb。\n", "N8")
+
+
+def test_Y9_挨拶は出ない_直し案は一つ():
+    assert not hit("ありがとうございます。おはようございます。おめでとうございました。\n", "Y9", "plain")
+    cases = [("ご案内でございます。", "です"), ("資料がございます。", "があります"),
+             ("資料もございました。", "もありました"), ("お申し込みにはございます。", "はあります"),
+             ("提出してございます。", "てあります")]
+    for text, sug in cases:
+        fs = get(text + "\n", "Y9", "plain")
+        assert len(fs) == 1 and fs[0].suggestion == sug and fs[0].fixable, text
+    fs = get("ただいまございます。\n", "Y9", "plain")
+    assert fs and not fs[0].fixable and fs[0].suggestion == "です・ます"
+
+
+def test_Y15は判断_一般的な助言():
+    fs = get("使わせていただきます。\n", "Y15", "plain")
+    assert fs[0].severity == "判断" and fs[0].ref == "一般的な助言"
+
+
+def test_Y16_Y17_3回以上のときだけ_活用形も数える():
+    t2 = "報告いたします。通知いたしました。\n"
+    assert not hit(t2, "Y16", "plain")
+    t3 = "報告いたします。通知いたしました。連絡いたしません。\n"
+    fs = get(t3, "Y16", "plain")
+    assert len(fs) == 3 and all(f.suggestion == "し" and f.fixable and f.severity == "推奨" for f in fs)
+    u3 = "確認しております。手配しておりました。用意しておりまして。\n"
+    fu = get(u3, "Y17", "plain")
+    assert len(fu) == 3 and all(f.suggestion == "い" for f in fu)
+    # 「 」の中は数えない
+    t = "報告いたします。通知いたします。「連絡いたします」「相談いたします」\n"
+    assert not hit(t, "Y16", "plain")
+    # 語ごとに数える（いたす 2 回・おる 2 回は、どちらも出さない）
+    t = "報告いたします。通知いたします。確認しております。手配しております。\n"
+    assert not hit(t, "Y16", "plain") and not hit(t, "Y17", "plain")
+
+
+def test_発言の記録を検出し_区分を判断にする():
+    t = "# 大臣記者会見の要旨\n\n報告いたします。通知いたします。連絡いたします。\n本日は、お集まりいただきありがとうございます。\n"
+    assert L.detect_kind(t)[0] == "speech"
+    fs = get(t, "Y16", "plain")
+    assert fs and all(f.severity == "判断" for f in fs)
+    fs = L.lint_text(t, "plain", kind="normal")
+    assert any(f.rule == "Y16" and f.severity == "推奨" for f in fs)
+    qa = "（問）予算は。\n（答）検討します。\n本文です。\n"
+    assert L.detect_kind(qa)[0] == "speech"
+    assert L.detect_kind("（問）予算は。\n本文です。\n")[0] == "normal"
+    assert L.detect_kind("# 施設のご案内\n\n日時：4月1日\n場所：本庁舎\n")[0] == "normal"
+    sp = "財務大臣：本日は報告する。\n記者：質問する。\n"
+    assert L.detect_kind(sp)[0] == "speech"
+
+
+def test_cli_kind_JSONに出る(tmp_path):
+    t = "# 会見要旨\n\n本文です。\n"
+    r = subprocess.run([sys.executable, SCRIPT, "--format", "json", "-"], input=t,
+                       capture_output=True, text=True, encoding="utf-8")
+    d = json.loads(r.stdout)
+    assert d["kind"] == "speech" and "会見" in d["kind_words"]
+    r = subprocess.run([sys.executable, SCRIPT, "--format", "json", "--kind", "normal", "-"],
+                       input=t, capture_output=True, text=True, encoding="utf-8")
+    assert json.loads(r.stdout)["kind"] == "normal"
+
+
+def test_S4_少ない方の行数を出す():
+    t = "報告する。確認しました。\n検討する。\n決定する。\n"
+    fs = get(t, "S4")
+    assert fs and "少ない方は敬体、1 行" in fs[0].suggestion
+    t = "報告する。確認する。\n検討します。\n決定します。\n実施します。\n"
+    fs = get(t, "S4")
+    assert "少ない方は常体、1 行" in fs[0].suggestion
+
+
+def test_K1_区分を分ける():
+    # 辞書の語（表のア・イ・エ）: 必須・直し案は一つ
+    fs = get("手を繋がって進む。絆を深める。\n", "K1")
+    by = {f.text: f for f in fs}
+    assert by["絆"].severity == "必須" and by["絆"].fixable and by["絆"].suggestion == "きずな"
+    # 訓の仮名書き: 必須・助言
+    kun = [f for f in fs if f.text == "繋"]
+    assert kun and kun[0].severity == "必須" and not kun[0].fixable
+    # 熟語の一部・表のウの語・1 字の名詞は、判断
+    for t in ("誹謗を避ける。\n", "伝播を防ぐ。\n", "噂が広がる。\n", "鴨は渡る。\n"):
+        f = get(t, "K1")
+        assert f and all(x.severity == "判断" and not x.fixable for x in f), t
+    # 直前が漢字なら、訓の仮名書きとしない
+    assert all(x.severity == "判断" for x in get("手繋がる。\n", "K1"))
+    # AUTOFIX には入れない
+    out, log = fix("絆を深める。\n")
+    assert out == "絆を深める。\n"
+
+
+def test_fixable_JSON(tmp_path):
+    t = "提出して下さい。矢張り遅れた。使わせていただく。\n"
+    r = subprocess.run([sys.executable, SCRIPT, "--format", "json", "-"], input=t,
+                       capture_output=True, text=True, encoding="utf-8")
+    d = json.loads(r.stdout)
+    by = {f["rule"]: f for f in d["findings"]}
+    assert by["H1"]["fixable"] is True
+    assert by["Y15"]["fixable"] is False
+
+
+def _changes(a, b, log=None):
+    return L.changes_between(a, b, log)
+
+
+def test_changes_置換_挿入_削除_同じ行に2か所():
+    c = _changes("本文にテーマ\n", "本文をテーマ\n")
+    assert [(x["line"], x["before"], x["after"]) for x in c] == [(1, "に", "を")]
+    c = _changes("あいう\n", "あいXう\n")  # 挿入: 直前の 1 字を付ける
+    assert [(x["before"], x["after"]) for x in c] == [("い", "いX")]
+    c = _changes("あいXう\n", "あいう\n")  # 削除
+    assert [(x["before"], x["after"]) for x in c] == [("いX", "い")]
+    c = _changes("提出して下さい。\n確認する。\n出来る。出来る。\n", "提出してください。\n確認する。\nできる。できる。\n")
+    assert [x["line"] for x in c] == [1, 3, 3]
+    c = _changes("甲と乙と丙\n", "A と乙と B\n")
+    assert len(c) == 2
+
+
+def test_changes_機械の記録を引き継ぐ():
+    src = "提出して下さい。尚、確認する。手で直す箇所。\n"
+    out, log = L.fix_text(src, "standard")
+    manual = out.replace("手で直す箇所", "手で直した箇所")
+    c = _changes(src, manual, log)
+    rules = [x["rule"] for x in c]
+    assert rules.count("H1") >= 1 and "H10" in rules
+    assert any(x["rule"] is None and "し" in x["after"] for x in c)
+    for x in c:
+        if x["rule"]:
+            assert x["ref"] and x["level"] == "必須"
+
+
+def test_changes_行の数が違えばエラー(tmp_path):
+    a = tmp_path / "a.txt"
+    b = tmp_path / "b.txt"
+    a.write_text("一\n二\n", encoding="utf-8")
+    b.write_text("一\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, SCRIPT, "--changes", str(a), str(b), "--format", "json"],
+                       capture_output=True, text=True)
+    assert r.returncode == 2
+    with pytest.raises(ValueError):
+        _changes("一\n二\n", "一\n")
+
+
+def test_changes_cli(tmp_path):
+    a = tmp_path / "a.txt"
+    b = tmp_path / "b.txt"
+    log = tmp_path / "log.json"
+    a.write_text("提出して下さい。\n", encoding="utf-8")
+    subprocess.run([sys.executable, SCRIPT, "--fix", str(b), "--fix-log", str(log), str(a)],
+                   capture_output=True)
+    r = subprocess.run([sys.executable, SCRIPT, "--changes", str(a), str(b), "--fix-log", str(log),
+                        "--format", "json"], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0
+    d = json.loads(r.stdout)
+    assert d["count"] == 1 and d["changes"][0]["rule"] == "H1"

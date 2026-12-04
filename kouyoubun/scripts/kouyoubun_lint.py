@@ -4,13 +4,16 @@
 
 機械で確実に拾える規則だけを拾い、「候補」として出す。採否は、読む人（モデル）が決める。
 
-- 標準ライブラリだけ。ネットワークを使わない。入力を書き換えない。自動修正の機能は持たない。
+- 標準ライブラリだけ。ネットワークを使わない。入力を書き換えない。
+- 自動修正は、`--fix OUT` だけ（AUTOFIX の規則と、混在の統一だけを、OUT に書く。仕様: DESIGN.md「2.6」）。
 - 規則は、RULES（表）に 1 規則 1 項目で持つ。規則の追加・削除は、1 項目の追加・削除でできる。
 - 仕様: DESIGN.md「2. 点検スクリプトの仕様」。
 
 使い方:
     python3 kouyoubun_lint.py [--profile strict|standard|plain] [--format text|json]
-                              [--no-kanji] [--max-sentence N] FILE|-
+                              [--no-kanji] [--max-sentence N] [--kind auto|normal|speech]
+                              [--fix OUT [--fix-log LOG]] FILE|-
+    python3 kouyoubun_lint.py --changes 元 後 [--fix-log LOG] [--format text|json]
 
 終了コード: 指摘の有無によらず 0。入力が読めないときだけ 2。
 """
@@ -180,6 +183,32 @@ def split_sentences(clean: str) -> List[Sentence]:
 # 点検の文脈・結果
 # ---------------------------------------------------------------------------
 
+_RE_MDLINK = re.compile(r"\[([^\[\]\n]*)\]\([^()\n]*\)")
+
+
+def quoted_positions(clean: str, src: Optional[str] = None) -> Set[int]:
+    """「 」『 』の内側（同じ行の中で閉じるもの。入れ子は外側の対）と、Markdown のリンクの
+    表示文字列の位置。閉じていない括弧は、保護しない。--fix が触らず、N6・N8・P1 の数にも入れない。"""
+    out: Set[int] = set()
+    base = 0
+    for ln in clean.split("\n"):
+        depth = 0
+        start = 0
+        for i, ch in enumerate(ln):
+            if ch in "「『":
+                if depth == 0:
+                    start = i + 1
+                depth += 1
+            elif ch in "」』" and depth > 0:
+                depth -= 1
+                if depth == 0:
+                    out.update(range(base + start, base + i))
+        base += len(ln) + 1
+    for m in _RE_MDLINK.finditer(src if src is not None else clean):
+        out.update(range(*m.span(1)))
+    return out
+
+
 def load_joyo(path: Optional[str] = None) -> Set[str]:
     """常用漢字の一覧を読む（# で始まる行と空白を無視）。"""
     path = path or os.path.join(_HERE, "joyo.txt")
@@ -202,6 +231,7 @@ class Hit:
     note: str = ""
     sev: Optional[str] = None  # 区分を、規則の既定から変えるとき（型の指定がなければ使う）
     text: Optional[str] = None  # 表示する現状（なければ clean[start:end]）
+    fixable: Optional[bool] = None  # 直し案が一つの語句か（なければ、助言でなく、「・」「（」を含まないとき真）
 
 
 class Ctx:
@@ -218,6 +248,7 @@ class Ctx:
         self.line_starts = [0]
         for m in re.finditer("\n", src):
             self.line_starts.append(m.end())
+        self.quoted = quoted_positions(self.clean, src)
         self.sents = split_sentences(self.clean)
         self.keitai, self.joutai = classify_sentences(self.sents)
         self._h_cover: Optional[Set[int]] = None
@@ -449,40 +480,155 @@ def _is_cjk_unified(ch: str) -> bool:
     return unicodedata.name(ch, "").startswith("CJK UNIFIED IDEOGRAPH")
 
 
+# K1_DICT のうち、hyoki.md の表のウ（言い換え）の語。直し案が一つの形でないので、自動の直しにしない。
+K1_U = frozenset(
+    "隘路 軋轢 改悛 干魃 瀆職 竣工 剪除 捺印 誹謗 逼迫 罹災 論駁 "
+    "安堵する 陥穽 狭隘な 豪奢な 誤謬 塵埃 脆弱な 庇護する 畢竟 酩酊する 凌駕する 漏洩する "
+    "帰趨 斟酌".split())
+
+# 表外漢字 1 字の直後の平仮名が、これだけのときは、送り仮名でなく助詞とみなす（噂が、鴨は）
+_RE_KUN_PARTICLE = re.compile(
+    r"(?:[がをはもにでとのへやかねよなだ]|です|では|には|とは|でも|にも|とも|から|まで|より"
+    r"|など|ほど|こそ|さえ|だけ|しか|ばかり)")
+
+
+def _k1_stem(k: str) -> str:
+    return k[:-2] if k.endswith("する") else (k[:-1] if k.endswith("な") else k)
+
+
+def _k1_fixable(k: str) -> bool:
+    v = K1_DICT[k]
+    return k not in K1_U and "・" not in v and "（" not in v
+
+
 def fn_k1(ctx: Ctx, rule: Rule) -> List[Hit]:
-    """K1: 常用漢字表にない漢字。同じ字は、文書全体で 1 件にまとめる。"""
+    """K1: 常用漢字表にない漢字。語ごと・字ごとに、区分を分ける。
+
+    必須・直し案が一つ: 辞書の語（表のア・イ・エ）。語ごとに 1 件。
+    必須・助言: 1 字の直後が平仮名で、直前が漢字でない（訓の仮名書き）。字ごとに 1 件。
+    判断: そのほか（熟語の一部、表のウの語、1 字の名詞、固有名詞の恐れ）。字ごとに 1 件。"""
     if not ctx.joyo:
         return []
     cover = ctx.h_cover
-    occ: Dict[str, List[int]] = {}
-    for i, ch in enumerate(ctx.clean):
+    clean = ctx.clean
+    word_at: Dict[int, Tuple[str, int, int]] = {}
+    for k in sorted(K1_DICT, key=len, reverse=True):
+        stem = _k1_stem(k)
+        for m in re.finditer(re.escape(stem), clean):
+            for p in range(m.start(), m.end()):
+                word_at.setdefault(p, (k, m.start(), m.end()))
+    fix: Dict[str, List[Tuple[int, int]]] = {}
+    kun: Dict[str, List[int]] = {}
+    other: Dict[str, List[int]] = {}
+    for i, ch in enumerate(clean):
         if ord(ch) < 0x3400 or ch in ctx.joyo or ch in K2_MAP:
             continue
         if i in cover or i in ctx.foreign or not _is_cjk_unified(ch):
             continue
-        occ.setdefault(ch, []).append(i)
+        w = word_at.get(i)
+        if w and _k1_fixable(w[0]):
+            lst = fix.setdefault(w[0], [])
+            if (w[1], w[2]) not in lst:
+                lst.append((w[1], w[2]))
+            continue
+        if w is None and i + 1 < len(clean) and "ぁ" <= clean[i + 1] <= "ん" \
+                and (i == 0 or not (_is_cjk_unified(clean[i - 1]) or clean[i - 1] == "々")):
+            j = i + 1
+            while j < len(clean) and "ぁ" <= clean[j] <= "ん":
+                j += 1
+            if not _RE_KUN_PARTICLE.fullmatch(clean[i + 1:j]):
+                kun.setdefault(ch, []).append(i)
+                continue
+        other.setdefault(ch, []).append(i)
     hits = []
-    for ch, poss in occ.items():
+    for k, spans in fix.items():
+        lines = ctx.lines_of([a for a, _ in spans])
+        note = "出現 %d か所、行: %s" % (len(spans), _fmt_lines(lines))
+        hits.append(Hit(spans[0][0], spans[0][1], K1_DICT[k], note=note, sev="必須",
+                        fixable=True, text=k))
+    for ch, poss in kun.items():
+        sugg = ("その 1 字を、訓の仮名書きに（出現 %d か所、行: %s）"
+                % (len(poss), _fmt_lines(ctx.lines_of(poss))))
+        hits.append(Hit(poss[0], poss[0] + 1, sugg, advice=True, sev="必須", fixable=False))
+    for ch, poss in other.items():
         words = []
-        for k, v in K1_DICT.items():
-            stem = k[:-2] if k.endswith("する") else (k[:-1] if k.endswith("な") else k)
-            if ch in k and stem in ctx.clean:
-                words.append("%s→%s" % (k, v))
+        for p in poss:
+            w = word_at.get(p)
+            if w:
+                t = "%s→%s" % (w[0], K1_DICT[w[0]])
+                if t not in words:
+                    words.append(t)
         if words:
             sugg = "言い換え・仮名書き: " + "、".join(words)
         else:
             sugg = "固有名詞なら可。それ以外は、言い換え・仮名書き・振り仮名（Ⅰ-1）"
-        lines = ctx.lines_of(poss)
-        sugg += "（出現 %d か所、行: %s）" % (len(poss), _fmt_lines(lines))
-        hits.append(Hit(poss[0], poss[0] + 1, sugg, advice=True))
+        sugg += "（出現 %d か所、行: %s）" % (len(poss), _fmt_lines(ctx.lines_of(poss)))
+        hits.append(Hit(poss[0], poss[0] + 1, sugg, advice=True, sev="判断"))
     return hits
 
 
-def fn_n8(ctx: Ctx, rule: Rule) -> List[Hit]:
-    """N8: 半角英字と全角英字の両方がある。件数だけを 1 件で報告する。"""
-    half = [m.start() for m in re.finditer("[A-Za-z]", ctx.clean) if m.start() not in ctx.foreign]
-    full = [m.start() for m in re.finditer("[Ａ-Ｚａ-ｚ]", ctx.clean)]
+def _runs(poss: List[int]) -> List[List[int]]:
+    """位置の列を、連続する位置のまとまりに分ける。"""
+    runs: List[List[int]] = []
+    for p in poss:
+        if runs and runs[-1][-1] == p - 1:
+            runs[-1].append(p)
+        else:
+            runs.append([p])
+    return runs
+
+
+def _alpha_lists(ctx: Ctx) -> Tuple[List[int], List[int]]:
+    """英字の位置（半角, 全角）。N8 と、--fix の統一が使う。「 」の中・リンクの表示は数えない。"""
+    half = [m.start() for m in re.finditer("[A-Za-z]", ctx.clean)
+            if m.start() not in ctx.foreign and m.start() not in ctx.quoted]
+    full = [m.start() for m in re.finditer("[Ａ-Ｚａ-ｚ]", ctx.clean) if m.start() not in ctx.quoted]
+    return half, full
+
+
+def _alpha_mixed(ctx: Ctx, half: List[int], full: List[int]) -> bool:
+    """混在か。全角の英字の連なりが、全部、大文字だけ（頭文字の略語）なら、混在としない。"""
     if not half or not full:
+        return False
+    return any(not all("Ａ" <= ctx.clean[p] <= "Ｚ" for p in r) for r in _runs(full))
+
+
+def _digit_lists(ctx: Ctx) -> Tuple[List[int], List[int]]:
+    """数字の位置（半角, 全角）。N6 と、--fix の統一が使う。「 」の中・リンクの表示は数えない。"""
+    half = [m.start() for m in re.finditer("[0-9]", ctx.clean) if m.start() not in ctx.quoted]
+    full = [m.start() for m in re.finditer("[０-９]", ctx.clean) if m.start() not in ctx.quoted]
+    return half, full
+
+
+def _digit_mixed(ctx: Ctx, half: List[int], full: List[int]) -> bool:
+    """混在か。全角の連なりが全部 1 桁で、半角の連なり（コンマ・小数点で続くものは 1 つ）が
+    全部 2 桁以上なら、使い分けがそろっているので、混在としない（解説 Ⅰ-4-エ の例）。"""
+    if not half or not full:
+        return False
+    if any(len(r) > 1 for r in _runs(full)):
+        return True
+    merged: List[List[int]] = []
+    for r in _runs(half):
+        if merged and r[0] - merged[-1][-1] == 2 and ctx.clean[r[0] - 1] in ",.":
+            merged[-1] = merged[-1] + r
+        else:
+            merged.append(r)
+    return any(len(r) < 2 for r in merged)
+
+
+def _p1_lists(ctx: Ctx) -> Tuple[List[int], List[int]]:
+    """「、」の位置と、和文の直後の「，」の位置。P1 と、--fix の統一が使う。「 」の中は数えない。"""
+    touten = [m.start() for m in re.finditer("、", ctx.clean)
+              if m.start() not in ctx.foreign and m.start() not in ctx.quoted]
+    comma = [m.start() for m in re.finditer("(?<=[%s])，" % JA, ctx.clean)
+             if m.start() not in ctx.foreign and m.start() not in ctx.quoted]
+    return touten, comma
+
+
+def fn_n8(ctx: Ctx, rule: Rule) -> List[Hit]:
+    """N8: 半角英字と全角英字の両方がある（全角が頭文字の略語だけなら、混在としない）。"""
+    half, full = _alpha_lists(ctx)
+    if not _alpha_mixed(ctx, half, full):
         return []
     minor = full if len(full) < len(half) else half
     name = "全角" if minor is full else "半角"
@@ -492,10 +638,9 @@ def fn_n8(ctx: Ctx, rule: Rule) -> List[Hit]:
 
 
 def fn_n6(ctx: Ctx, rule: Rule) -> List[Hit]:
-    """N6: 半角数字と全角数字の両方がある。件数だけを 1 件で報告する。"""
-    half = [m.start() for m in re.finditer("[0-9]", ctx.clean)]
-    full = [m.start() for m in re.finditer("[０-９]", ctx.clean)]
-    if not half or not full:
+    """N6: 半角数字と全角数字の混在（全角が全部 1 桁・半角が全部 2 桁以上なら、混在としない）。"""
+    half, full = _digit_lists(ctx)
+    if not _digit_mixed(ctx, half, full):
         return []
     minor = full if len(full) < len(half) else half
     name = "全角" if minor is full else "半角"
@@ -506,9 +651,7 @@ def fn_n6(ctx: Ctx, rule: Rule) -> List[Hit]:
 
 def fn_p1(ctx: Ctx, rule: Rule) -> List[Hit]:
     """P1: 「、」と、和文の直後の「，」の両方がある。少ない方を列挙する。"""
-    touten = [m.start() for m in re.finditer("、", ctx.clean) if m.start() not in ctx.foreign]
-    comma = [m.start() for m in re.finditer("(?<=[%s])，" % JA, ctx.clean)
-             if m.start() not in ctx.foreign]
+    touten, comma = _p1_lists(ctx)
     if not touten or not comma:
         return []
     minor, name = (touten, "、") if len(touten) < len(comma) else (comma, "，")
@@ -628,8 +771,9 @@ def fn_s4(ctx: Ctx, rule: Rule) -> List[Hit]:
     if not k or not j:
         return []
     minor, name, major = (k, "敬体", "常体") if len(k) < len(j) else (j, "常体", "敬体")
-    sugg = ("どちらかに統一（%s %d 文・%s %d 文。この文は%s）"
-            % ("敬体", len(k), "常体", len(j), name))
+    nlines = len(set(ctx.locate(s.start)[0] for s in minor))
+    sugg = ("どちらかに統一（%s %d 文・%s %d 文。この文は%s。少ない方は%s、%d 行）"
+            % ("敬体", len(k), "常体", len(j), name, name, nlines))
     return [Hit(s.start, s.end, sugg, advice=True, text=_short(s.text)) for s in minor]
 
 
@@ -701,6 +845,34 @@ def fn_y3(ctx: Ctx, rule: Rule) -> List[Hit]:
             hits.append(Hit(s.start, s.end, "中身を挙げるか、包括する言葉に（%d 回）" % len(ms),
                             advice=True, text=_short(s.body)))
     return hits
+
+
+_RE_Y16 = re.compile(r"(?:いたし|致し)(?=ま[すしせ])")
+_RE_Y17 = re.compile(r"(?<=[てでがはもに])おり(?=ま[すしせ])")
+
+
+def _keigo_count(rx: "re.Pattern", to: str):
+    """敬語の多用: 「 」の中を除いて数え、3 回以上のときだけ、各箇所を指摘する。"""
+    def fn(ctx: Ctx, rule: Rule) -> List[Hit]:
+        ms = [m for m in rx.finditer(ctx.clean)
+              if m.start() not in ctx.quoted and m.start() not in ctx.foreign]
+        if len(ms) < 3:
+            return []
+        return [Hit(m.start(), m.end(), to, fixable=True,
+                    note="同じ語が %d 回（活用形を含む）" % len(ms)) for m in ms]
+    return fn
+
+
+def _y9_sugg(t, m):
+    p = m.group("p")
+    past = m.group("s") == "した"
+    if p == "で":
+        return ("でした" if past else "です", False)
+    if p in ("が", "は", "も", "に"):
+        return (p + ("ありました" if past else "あります"), False)
+    if p == "て":
+        return ("てありました" if past else "てあります", False)
+    return ("です・ます", True)
 
 
 # ---- 規則の表 ----------------------------------------------------------------
@@ -915,10 +1087,13 @@ RULES: List[Rule] = [
     Rule("Y8", "推奨", "Ⅲ-3-コ",
          pattern=r"ないわけではない|なくはない|ないとは(?:言|い)えない|ないことはない|ないものではない",
          sugg="肯定の形に", advice=True),
-    Rule("Y9", "推奨", "Ⅱ-6-ウ", pattern="ございます|ございました", prof="−○○",
-         sugg="です・ます", advice=True),
-    Rule("Y15", "推奨", "Ⅱ-6-ウ", pattern="(?<=[さわかがまらたなば])せていただ[きくけこい]", prof="−○○",
-         sugg="「～します」など（過度の敬語）", advice=True),
+    Rule("Y9", "推奨", "Ⅱ-6-ウ",
+         pattern=r"(?<!ありがとう)(?<!おはよう)(?<!おめでとう)(?P<p>[でがはもにて])?ございま(?P<s>す|した)",
+         prof="−○○", sugg=_y9_sugg),
+    Rule("Y15", "判断", "一般的な助言", pattern="(?<=[さわかがまらたなば])せていただ[きくけこい]",
+         prof="−○○", sugg="「～します」など（過度の敬語）", advice=True),
+    Rule("Y16", "推奨", "Ⅱ-6-ウ", kind="func", fn=_keigo_count(_RE_Y16, "し"), prof="−○○"),
+    Rule("Y17", "推奨", "Ⅱ-6-ウ", kind="func", fn=_keigo_count(_RE_Y17, "い"), prof="−○○"),
     Rule("Y10", "判断", "Ⅱ-6-ウ", pattern="申します|参ります|御利用たまわ|賜[りわ]", prof="−○○",
          sugg="敬語を控えめに", advice=True),
     Rule("Y11", "必須", "Ⅲ-1-オ",
@@ -960,12 +1135,13 @@ class Finding:
     ref: str
     advice: bool = False  # True なら suggestion は助言（「」に入れて出さない）
     note: str = ""
+    fixable: bool = False  # True なら suggestion は一つの語句で、そのとおりに直せる
 
     def to_json(self) -> dict:
         s = self.suggestion + (" ※" + self.note if self.note else "")
         return {"line": self.line, "col": self.col, "rule": self.rule,
                 "severity": self.severity, "text": self.text,
-                "suggestion": s, "ref": self.ref}
+                "suggestion": s, "ref": self.ref, "fixable": self.fixable}
 
     def to_text(self) -> str:
         arrow = self.suggestion if self.advice else "「%s」" % self.suggestion
@@ -989,25 +1165,49 @@ def _run_rule(rule: Rule, ctx: Ctx) -> List[Hit]:
             s = s(t, m)
         elif isinstance(s, dict):
             s = s.get(t, "")
+        adv = rule.advice
+        if isinstance(s, tuple):  # (直し案, 助言か)
+            s, adv = s
         sev = rule.sev_fn(m) if rule.sev_fn else None
-        hits.append(Hit(a, b, s, advice=rule.advice, note=rule.note, sev=sev))
+        hits.append(Hit(a, b, s, advice=adv, note=rule.note, sev=sev))
     return hits
 
 
-def lint_text(src: str, profile: str = "standard", kanji: bool = True,
-              max_sentence: int = 60, joyo: Optional[Set[str]] = None) -> List[Finding]:
-    """文章を点検して、指摘（Finding）の一覧を行・桁の順で返す。入力は書き換えない。"""
-    if profile not in PROFILES:
-        raise ValueError("profile は %s のどれか" % "/".join(PROFILES))
-    src = src.replace("\r\n", "\n").replace("\r", "\n")
-    if joyo is None and kanji:
-        try:
-            joyo = load_joyo()
-        except OSError:
-            joyo = None
+# 発言の記録（話した言葉の記録）では、区分を判断にする規則
+SPEECH_DOWN = frozenset({"Y9", "Y15", "Y16", "Y17", "Y4", "Y6", "S1", "S1b", "S4"})
+SPEECH_WORDS = ("会見", "議事録", "議事要旨", "議事概要", "会議録", "発言要旨", "質疑応答", "講演録",
+                "挨拶", "あいさつ", "答弁", "談話", "インタビュー", "対談", "座談会")
+_RE_QA_LINE = re.compile(r"^[ \t]*[（(][問答][）)]", re.M)
+_RE_SPEAKER_LINE = re.compile(
+    r"^[ \t]*[○◯◎]?[ \t]*[^\s：:。、]{0,12}"
+    r"(?:大臣|長官|委員|議員|議長|座長|会長|知事|市長|町長|村長|総裁|記者|司会|事務局|理事長|代表"
+    r"|課長|部長|局長|氏|さん)[ \t]*[：:]", re.M)
+
+
+def detect_kind(src: str) -> Tuple[str, List[str]]:
+    """発言の記録か。見出しの行（#）と最初の空でない行に SPEECH_WORDS の語があるか、
+    行頭の「（問）」「（答）」又は発言者の表示が 2 行以上あれば、("speech", 当たった語)。"""
+    lines = src.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    heads = [ln for ln in lines if _RE_HEADING.match(ln)]
+    first = next((ln for ln in lines if ln.strip()), "")
+    words = [w for w in SPEECH_WORDS if any(w in h for h in heads + [first])]
+    n_qa = len(_RE_QA_LINE.findall("\n".join(lines)))
+    n_sp = len(_RE_SPEAKER_LINE.findall("\n".join(lines)))
+    if n_qa >= 2:
+        words.append("（問）（答）")
+    if n_sp >= 2:
+        words.append("発言者の表示")
+    return ("speech" if words else "normal"), words
+
+
+def _collect(src: str, profile: str, kanji: bool, max_sentence: int,
+             joyo: Optional[Set[str]], kind: str = "normal"):
+    """点検の本体。改行を整えた文字列を受け、(Ctx, 残った該当の一覧) を返す。
+
+    一覧の要素は (slot, 開始位置, 区分, 規則の順, Finding, Hit)。"""
     ctx = Ctx(src, profile, kanji, max_sentence, joyo)
 
-    raw = []  # (slot, 開始位置, 区分, 規則の順, Finding)
+    raw = []  # (slot, 開始位置, 区分, 規則の順, Finding, Hit)
     for ri, rule in enumerate(RULES):
         sev = rule.severity_for(profile)
         if sev is None:
@@ -1018,11 +1218,18 @@ def lint_text(src: str, profile: str = "standard", kanji: bool = True,
             # 区分: 型の指定（○以外）が最優先。次に、該当ごとの指定。最後に、規則の既定。
             c = rule.prof[_PROF_IDX[profile]]
             use = (h.sev or sev) if c == "○" else sev
+            if kind == "speech" and rule.id in SPEECH_DOWN:
+                use = "判断"
             line, col = ctx.locate(h.start)
             text = h.text if h.text is not None else ctx.clean[h.start:h.end]
+            if h.fixable is not None:
+                fixable = h.fixable
+            else:
+                fixable = (not h.advice and isinstance(h.sugg, str) and bool(h.sugg)
+                           and "・" not in h.sugg and "（" not in h.sugg)
             f = Finding(line, col, rule.id, use, _short(text, 40), h.sugg, rule.ref,
-                        advice=h.advice, note=h.note)
-            raw.append((rule.slot, h.start, use, ri, f))
+                        advice=h.advice, note=h.note, fixable=fixable)
+            raw.append((rule.slot, h.start, use, ri, f, h))
 
     # 同じ位置に複数の規則が当たったら、区分の重い方を残す（同じ重さなら、表の先の規則）。
     best: Dict[Tuple[str, int], tuple] = {}
@@ -1031,9 +1238,189 @@ def lint_text(src: str, profile: str = "standard", kanji: bool = True,
         cur = best.get(key)
         if cur is None or (_SEV_RANK[item[2]], item[3]) < (_SEV_RANK[cur[2]], cur[3]):
             best[key] = item
-    out = [v[4] for v in best.values()]
+    return ctx, list(best.values())
+
+
+def lint_text(src: str, profile: str = "standard", kanji: bool = True,
+              max_sentence: int = 60, joyo: Optional[Set[str]] = None,
+              kind: Optional[str] = None) -> List[Finding]:
+    """文章を点検して、指摘（Finding）の一覧を行・桁の順で返す。入力は書き換えない。
+    kind: "normal" / "speech"。None なら、detect_kind で決める。"""
+    if profile not in PROFILES:
+        raise ValueError("profile は %s のどれか" % "/".join(PROFILES))
+    src = src.replace("\r\n", "\n").replace("\r", "\n")
+    if joyo is None and kanji:
+        try:
+            joyo = load_joyo()
+        except OSError:
+            joyo = None
+    if kind is None:
+        kind = detect_kind(src)[0]
+    _, items = _collect(src, profile, kanji, max_sentence, joyo, kind)
+    out = [v[4] for v in items]
     out.sort(key=lambda f: (f.line, f.col, RULE_IDS.index(f.rule)))
     return out
+
+
+# ---------------------------------------------------------------------------
+# 自動修正（--fix）。仕様: DESIGN.md「2.6」
+# ---------------------------------------------------------------------------
+
+# 自動で直す規則。明示の一覧で持つ（規則の表の属性から、導かない）。
+# 条件は全部: 直し案が助言でなく一意の文字列／区分が「必須」／文脈で意味が変わらない。
+AUTOFIX = frozenset({
+    "H1", "H2", "H6", "H7", "H10", "H14", "H17", "H19", "H20", "H21", "H22", "H25",
+    "N1", "N2", "N3", "N4", "N5", "P2",
+})
+# 混在のときだけ、多い方にそろえる規則（区分は推奨）。同数なら、「、」・半角。
+AUTOFIX_UNIFY = ("P1", "N6", "N8")
+# AUTOFIX の規則でも、直さない語（辞書の直し案が、そのまま置き換えると壊れるもの）。
+AUTOFIX_SKIP_TEXT: Dict[str, frozenset] = {
+    "H20": frozenset({"如何", "則っ", "則り", "則る"}),  # 直し案が、助言・語幹だけ
+    "H25": frozenset({"矢張"}),  # 「矢張り」の「り」が重なる
+}
+_MAX_FIX_PASSES = 8
+
+_RE_PROTECT = re.compile(r"</?[A-Za-z][^<>\n]*>|^[ \t]*\[[^\]\n]+\]:[^\n]*|(?:https?|ftp)://\S+", re.M)
+
+
+def _protected(text: str) -> Set[int]:
+    """--fix が触らない位置（HTML のタグ、参照形式のリンク定義、和文を含む URL の全体、
+    「 」『 』の内側、リンクの表示文字列）。番号付き箇条書の番号も入れる。
+    点検しない範囲（preprocess）に、足りない所を補う。"""
+    prot: Set[int] = quoted_positions(preprocess(text), text)
+    for m in _RE_PROTECT.finditer(text):
+        prot.update(range(*m.span()))
+    for m in re.finditer(r"^[ \t]*([0-9]+)(?=[.)])", text, re.M):
+        prot.update(range(*m.span(1)))
+    return prot
+
+
+def _replace_pass(text: str, profile: str, max_sentence: int):
+    """AUTOFIX の規則の置換を 1 回当てる。(新しい文字列, 記録) を返す。"""
+    ctx, items = _collect(text, profile, False, max_sentence, None)
+    prot = _protected(text)
+    cands = []
+    for _slot, _start, use, ri, _f, h in items:
+        rule = RULES[ri]
+        if rule.id not in AUTOFIX or use != "必須" or h.advice:
+            continue
+        if not isinstance(h.sugg, str) or not h.sugg:
+            continue
+        before = text[h.start:h.end]
+        # 点検しない範囲（空白に置き換えた所）を含む該当は、触らない。
+        if before != ctx.clean[h.start:h.end] or "\n" in before:
+            continue
+        if before in AUTOFIX_SKIP_TEXT.get(rule.id, ()):
+            continue
+        if any(i in prot for i in range(h.start, h.end)):
+            continue
+        after = h.sugg
+        tail = before[len(before.rstrip("、,")):]  # H10 の「尚、」の読点は、残す
+        if tail and not after.endswith(tail):
+            after += tail
+        if after == before or "\n" in after:
+            continue
+        cands.append((h.start, h.end, before, after, rule, use))
+    cands.sort(key=lambda c: (c[0], c[1], RULE_IDS.index(c[4].id)))
+    edits, log, last = [], [], 0
+    for a, b, before, after, rule, use in cands:
+        if a < last:  # 重なる該当は、次の回に回す
+            continue
+        edits.append((a, b, after))
+        log.append({"line": ctx.locate(a)[0], "before": before, "after": after,
+                    "rule": rule.id, "ref": rule.ref, "level": use})
+        last = b
+    return _apply_edits(text, edits), log
+
+
+def _apply_edits(text: str, edits: List[Tuple[int, int, str]]) -> str:
+    out, pos = [], 0
+    for a, b, after in sorted(edits):
+        out.append(text[pos:a])
+        out.append(after)
+        pos = b
+    out.append(text[pos:])
+    return "".join(out)
+
+
+_RE_ALNUM_TOKEN = re.compile(
+    r"[0-9０-９A-Za-zＡ-Ｚａ-ｚ]+(?:[.,\-/:][0-9０-９A-Za-zＡ-Ｚａ-ｚ]+)*")
+
+
+def _unify_pass(text: str, profile: str, max_sentence: int):
+    """混在している P1・N6・N8 を、そろえる。P1 は多い方へ（同数は「、」）。N6・N8 は、
+    全角→半角だけ（全角が半角以下のとき）。混在でない形（全角 1 桁・半角 2 桁以上、全角の
+    大文字だけの略語）は、触らない。直した後、英数字の一まとまりに両方の字幅が残るときは、
+    その範囲の全角を半角にする。"""
+    ctx = Ctx(text, profile, False, max_sentence, None)
+    by_id = {r.id: r for r in RULES}
+    edits_map: Dict[int, Tuple[str, str]] = {}  # 位置 → (直した字, 規則 ID)
+
+    def add(rid: str, poss: List[int], conv: Callable[[str], str]) -> None:
+        for p in poss:
+            if p not in edits_map:
+                edits_map[p] = (conv(text[p]), rid)
+
+    def enabled(rid: str) -> bool:
+        return by_id[rid].severity_for(profile) is not None
+
+    to_half = lambda c: chr(ord(c) - 0xFEE0)
+    prot = _protected(text)
+
+    if enabled("P1"):
+        touten, comma = _p1_lists(ctx)
+        if touten and comma:
+            if len(comma) <= len(touten):
+                add("P1", [p for p in comma if p not in prot], lambda c: "、")
+            else:
+                add("P1", [p for p in touten if p not in prot], lambda c: "，")
+    active = False
+    for rid, lists, mixed in (("N6", _digit_lists, _digit_mixed), ("N8", _alpha_lists, _alpha_mixed)):
+        if not enabled(rid):
+            continue
+        half, full = lists(ctx)
+        if mixed(ctx, half, full) and len(full) <= len(half):
+            add(rid, [p for p in full if p not in prot], to_half)
+            active = True
+    if active:
+        clean2 = list(ctx.clean)
+        for p, (c, _rid) in edits_map.items():
+            clean2[p] = c
+        for m in _RE_ALNUM_TOKEN.finditer("".join(clean2)):
+            seg = m.group(0)
+            if not (re.search("[0-9A-Za-z]", seg) and re.search("[０-９Ａ-Ｚａ-ｚ]", seg)):
+                continue
+            for p in range(m.start(), m.end()):
+                ch = clean2[p]
+                if re.match("[０-９Ａ-Ｚａ-ｚ]", ch) and p not in prot and p not in edits_map:
+                    edits_map[p] = (to_half(ch), "N6" if ch in "０１２３４５６７８９" else "N8")
+    log = []
+    for p, (after, rid) in edits_map.items():
+        log.append({"line": ctx.locate(p)[0], "before": text[p], "after": after,
+                    "rule": rid, "ref": by_id[rid].ref, "level": "推奨"})  # 統一の区分は、推奨
+    log.sort(key=lambda e: e["line"])
+    return _apply_edits(text, [(p, p + 1, a) for p, (a, _r) in edits_map.items()]), log
+
+
+def fix_text(src: str, profile: str = "standard", max_sentence: int = 60):
+    """AUTOFIX の規則と、混在の統一だけを当てた全文と、当てた変更の記録を返す。
+
+    記録は [{line, before, after, rule, ref, level}]。行の数と並びは、変えない。
+    変更がなくなるまで繰り返す（重なる該当や、置換で生じた混在があっても、冪等になる）。
+    改行は、「\\n」にそろえて処理する（CRLF の戻しは、main が行う）。"""
+    if profile not in PROFILES:
+        raise ValueError("profile は %s のどれか" % "/".join(PROFILES))
+    text = src.replace("\r\n", "\n").replace("\r", "\n")
+    log: List[dict] = []
+    for _ in range(_MAX_FIX_PASSES):
+        text, l1 = _replace_pass(text, profile, max_sentence)
+        text, l2 = _unify_pass(text, profile, max_sentence)
+        if not l1 and not l2:
+            break
+        log.extend(l1 + l2)
+    log.sort(key=lambda e: e["line"])
+    return text, log
 
 
 def summarize(findings: List[Finding]) -> Dict[str, int]:
@@ -1043,29 +1430,141 @@ def summarize(findings: List[Finding]) -> Dict[str, int]:
     return s
 
 
-def format_text(findings: List[Finding]) -> str:
-    lines = [f.to_text() for f in findings]
+def format_text(findings: List[Finding], kind: str = "normal", kind_words: Optional[List[str]] = None) -> str:
+    lines = []
+    if kind == "speech":
+        lines.append("文書の種類: 発言の記録（%s）。用語・敬語・文体・文の長さの指摘は、判断にした"
+                     % "、".join(kind_words or []))
+    lines += [f.to_text() for f in findings]
     s = summarize(findings)
     lines.append("合計: 必須 %d 件・推奨 %d 件・判断 %d 件" % (s["必須"], s["推奨"], s["判断"]))
     return "\n".join(lines)
 
 
-def format_json(findings: List[Finding], profile: str) -> str:
-    return json.dumps({"profile": profile, "findings": [f.to_json() for f in findings],
+def format_json(findings: List[Finding], profile: str, kind: str = "normal",
+                kind_words: Optional[List[str]] = None) -> str:
+    return json.dumps({"profile": profile, "kind": kind, "kind_words": kind_words or [],
+                       "findings": [f.to_json() for f in findings],
                        "summary": summarize(findings)}, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# 変更の記録（--changes 元 後）
+# ---------------------------------------------------------------------------
+
+def split_eol(src: str) -> Tuple[str, List[str]]:
+    """改行を「\\n」にそろえた文字列と、行ごとの改行（行の数 - 1 個。最後の行の後は、あれば含む）。"""
+    parts = re.split(r"(\r\n|\r|\n)", src)
+    return "\n".join(parts[0::2]), parts[1::2]
+
+
+def join_eol(text: str, eols: List[str]) -> str:
+    """split_eol の逆。行の数が同じなら、変更のない行は、元と同じ改行になる。"""
+    lines = text.split("\n")
+    return "".join(l + (eols[i] if i < len(eols) else "") for i, l in enumerate(lines))
+
+
+def changes_between(before: str, after: str, log: Optional[List[dict]] = None) -> List[dict]:
+    """行ごとの、字の差分の最小の範囲を、変更の記録にする。行の数が違えば ValueError。
+
+    前後の同じ字は含めない。字を足しただけ・削っただけの所は、直前の 1 字を付ける（行頭なら直後）。
+    log（--fix-log）に、（行・変更前・変更後）が一致する項目があれば、規則・項番・区分を引き継ぐ。"""
+    a_lines = before.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    b_lines = after.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if len(a_lines) != len(b_lines):
+        raise ValueError("行の数が違う（元 %d 行、後 %d 行）" % (len(a_lines), len(b_lines)))
+    import difflib
+    pool = list(log or [])
+    used = [False] * len(pool)
+    out: List[dict] = []
+    for n, (x, y) in enumerate(zip(a_lines, b_lines), 1):
+        if x == y:
+            continue
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, x, y, autojunk=False).get_opcodes():
+            if tag == "equal":
+                continue
+            if i1 == i2 or j1 == j2:  # 足しただけ・削っただけ
+                if i1 > 0:
+                    i1 -= 1
+                    j1 -= 1
+                else:
+                    i2 = min(len(x), i2 + 1)
+                    j2 = min(len(y), j2 + 1)
+            bf, af = x[i1:i2], y[j1:j2]
+            meta = None
+            for k, e in enumerate(pool):  # 完全に一致するもの（未使用を先に）
+                if e.get("line") == n and e.get("before") == bf and e.get("after") == af and not used[k]:
+                    used[k] = True
+                    meta = e
+                    break
+            if meta is None:
+                for e in pool:  # 記録の語句の一部に当たるもの（「尚、」→「なお、」の読点など）
+                    if e.get("line") == n and bf and bf in e.get("before", "") \
+                            and af in e.get("after", ""):
+                        meta = e
+                        break
+            out.append({"line": n, "before": bf, "after": af,
+                        "rule": meta.get("rule") if meta else None,
+                        "ref": meta.get("ref") if meta else None,
+                        "level": meta.get("level") if meta else None})
+    return out
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="公用文の点検（機械で確かめられる規則だけ。出力は候補で、採否は読む人が決める）")
-    ap.add_argument("file", metavar="FILE", help="点検する文書。「-」で標準入力")
+    ap.add_argument("file", metavar="FILE", nargs="?", help="点検する文書。「-」で標準入力")
     ap.add_argument("--profile", choices=PROFILES, default="standard",
                     help="strict=原則型、standard=標準、plain=やさしい型（既定: standard）")
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--no-kanji", action="store_true", help="表外漢字の点検（K 系）を止める")
     ap.add_argument("--max-sentence", type=int, default=60, metavar="N",
                     help="文の長さの目安（既定: 60）")
+    ap.add_argument("--kind", choices=("auto", "normal", "speech"), default="auto",
+                    help="speech=発言の記録（会見録・議事録など。用語・敬語・文体・文の長さを判断にする）。"
+                         "既定: auto（標題の語などで決める）")
+    ap.add_argument("--fix", metavar="OUT",
+                    help="自動で直す規則（AUTOFIX）と混在の統一だけを当てた全文を OUT に書く。"
+                         "標準出力は、直した後に残った指摘")
+    ap.add_argument("--fix-log", metavar="LOG",
+                    help="--fix で当てた変更を、JSON で LOG に書く（--fix と一緒に使う）。"
+                         "--changes と使うときは、LOG を読んで、規則・項番・区分を引き継ぐ")
+    ap.add_argument("--changes", nargs=2, metavar=("元", "後"),
+                    help="元と後の差分を、行ごとの変更の記録にして出す（行の数が違えばエラー）")
     args = ap.parse_args(argv)
+
+    if args.changes:
+        try:
+            with open(args.changes[0], "rb") as f:
+                a = f.read().decode("utf-8-sig")
+            with open(args.changes[1], "rb") as f:
+                b = f.read().decode("utf-8-sig")
+            log = None
+            if args.fix_log:
+                with open(args.fix_log, encoding="utf-8") as f:
+                    log = json.load(f)
+            ch = changes_between(a, b, log)
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            print("変更の記録を作れません: %s" % e, file=sys.stderr)
+            return 2
+        if args.format == "json":
+            sys.stdout.write(json.dumps({"count": len(ch), "changes": ch},
+                                        ensure_ascii=False, indent=2) + "\n")
+        else:
+            for c in ch:
+                sys.stdout.write("%d 「%s」 → 「%s」 [%s %s %s]\n" % (
+                    c["line"], c["before"], c["after"], c["rule"] or "手", c["ref"] or "",
+                    c["level"] or ""))
+            sys.stdout.write("合計: %d 件\n" % len(ch))
+        return 0
+
+    if args.file is None:
+        ap.error("FILE（又は --changes 元 後）が要る")
+    if args.fix_log and not args.fix:
+        ap.error("--fix-log は、--fix 又は --changes と一緒に使う")
+    if args.fix and args.file != "-" and os.path.exists(args.fix) \
+            and os.path.exists(args.file) and os.path.samefile(args.fix, args.file):
+        ap.error("--fix の出力先が、入力と同じファイル。入力は書き換えない")
 
     try:
         if args.file == "-":
@@ -1084,9 +1583,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             joyo = load_joyo()
         except OSError as e:
             print("警告: joyo.txt を読めないため、K 系の点検を止めます: %s" % e, file=sys.stderr)
+    if args.fix:
+        norm, eols = split_eol(src)  # 改行は、行ごとに覚えて、戻す
+        fixed, log = fix_text(norm, args.profile, max_sentence=args.max_sentence)
+        try:
+            with open(args.fix, "w", encoding="utf-8", newline="") as f:
+                f.write(join_eol(fixed, eols))
+            if args.fix_log:
+                with open(args.fix_log, "w", encoding="utf-8") as f:
+                    json.dump(log, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+        except OSError as e:
+            print("書き出せません: %s" % e, file=sys.stderr)
+            return 2
+        src = fixed
+    if args.kind == "auto":
+        kind, words = detect_kind(src)
+    else:
+        kind, words = args.kind, ["--kind で指定"]
     findings = lint_text(src, args.profile, kanji=not args.no_kanji,
-                         max_sentence=args.max_sentence, joyo=joyo)
-    out = format_json(findings, args.profile) if args.format == "json" else format_text(findings)
+                         max_sentence=args.max_sentence, joyo=joyo, kind=kind)
+    out = (format_json(findings, args.profile, kind, words) if args.format == "json"
+           else format_text(findings, kind, words))
     sys.stdout.write(out + "\n")
     return 0
 
