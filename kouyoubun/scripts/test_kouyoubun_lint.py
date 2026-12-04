@@ -868,3 +868,17 @@ def test_y15_saseteitadaku():
 def test_s4_ignores_exclamations():
     t = "体操の動画を公開しています。ぜひ御覧ください。\n一緒に踊って、県を盛り上げよう！\n"
     assert not hit(t, "S4", "plain")
+
+
+# ---- 第 1 回の実文書試験（160 点）で見つかった誤検出の回帰試験
+def test_p2_item_marker_not_flagged():
+    assert not hit("ア．概要を示します。", "P2")
+    assert not hit("・イ.説明します。", "P2")
+    assert hit("これは誤りです．次へ進みます。", "P2")
+
+
+def test_n4_unit_hyakuman_not_flagged():
+    assert not hit("輸送量は12,345百万トンキロです。", "N4")
+    assert not hit("予算は5百万円です。", "N4")
+    assert hit("料金は3百円です。", "N4")
+    assert hit("会費は2千円です。", "N4")
