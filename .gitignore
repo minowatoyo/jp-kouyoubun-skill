@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# 評価の作業場（原文・添削文・個票を含む。リポジトリに入れない）
+tools/eval/r6/
