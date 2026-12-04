@@ -436,7 +436,7 @@ H10_DICT = {"従って": "したがって", "更に": "さらに", "又": "ま�
 
 H21_DICT = {"虞": "おそれ", "且つ": "かつ", "但書": "ただし書", "外": "ほか", "他": "ほか"}
 
-H22_DICT = {"および": "及び", "または": "又は", "ならびに": "並びに", "もしくは": "若しくは"}
+H22_DICT = {"および": "及び", "または": "又は", "ならびに": "並びに"}
 
 H25_DICT = {"可成り": "かなり", "不図": "ふと", "矢張": "やはり"}
 
@@ -950,8 +950,8 @@ _RE_LARGER_CONJ = re.compile(r"又は|または|或いは|あるいは|並びに
 
 def fn_h27(ctx: Ctx, rule: Rule) -> List[Hit]:
     """H27: 「もしくは」「若しくは」の段階。「若しくは」は、二段階以上の選択の小さい方の接続。
-    同じ文に大きい方の接続（又は・並びに）があれば、「若しくは」が正しい（「もしくは」は直せる）。
-    なければ、一段階の選択かもしれない（「又は」）ので、判断として挙げる。"""
+    同じ文に大きい方の接続（又は・並びに）があれば、「若しくは」の可能性が高い。なければ、一段階の
+    選択かもしれない（「又は」）。どちらも判断。自動では直さない（段階は、文脈で決める）。"""
     clean = ctx.clean
     hits = []
     for m in re.finditer(r"もしくは|若しくは", clean):
@@ -967,7 +967,9 @@ def fn_h27(ctx: Ctx, rule: Rule) -> List[Hit]:
             sent = clean[max(0, a - 40):b + 40]
         if _RE_LARGER_CONJ.search(sent):
             if m.group(0) == "もしくは":
-                hits.append(Hit(a, b, "若しくは", fixable=True, sev="必須"))
+                hits.append(Hit(a, b, "同じ文に「又は」などがある。その下の段（小さい結び付き）なら「若しくは」"
+                                "（上の段なら、そのまま）", advice=True, sev="判断",
+                                note="自動では直さない。文脈で決める"))
         else:
             hits.append(Hit(a, b, "一段階の選択なら「又は」（「若しくは」は、二段階以上の小さい方の接続）",
                             advice=True, sev="判断",
@@ -1111,7 +1113,7 @@ RULES: List[Rule] = [
          pattern=r"虞|且つ|但書|(?<=[のるた])(?<!その)外(?=[、はに])"
                  r"|(?<=[のるた])(?<!その)他(?=[、はに]|ない)|に因[るりっ]",
          sugg=_h21_sugg, sev_fn=_h21_sev),
-    Rule("H22", "必須", "Ⅰ-1(3)", pattern=_alt(k for k in H22_DICT if k != "もしくは"), prof="○○−",
+    Rule("H22", "必須", "Ⅰ-1(3)", pattern=_alt(H22_DICT), prof="○○−",
          sugg=mapping(H22_DICT)),
     Rule("H23", "推奨", "訓令 1（2）イ", prof="○○−",
          pattern="(?<![%s])(?:%s)" % (JA, _alt(H23_DICT)), sugg=mapping(H23_DICT)),
@@ -1119,7 +1121,7 @@ RULES: List[Rule] = [
     Rule("H25", "必須", "訓令 1（2）イ", pattern=_alt(H25_DICT), sugg=mapping(H25_DICT)),
     Rule("H26", "必須", "Ⅰ-2", pattern=r"問い合せ|問合わせ",
          sugg="問い合わせ（公用文の名詞は「問合せ」）"),
-    Rule("H27", "必須", "Ⅰ-1(3)ア", kind="func", fn=fn_h27, prof="○○−"),
+    Rule("H27", "判断", "Ⅱ-1", kind="func", fn=fn_h27, prof="○○−"),
     Rule("O1", "推奨", "Ⅰ-2", kind="func", fn=fn_o1, prof="○○−"),
     Rule("K3", "必須", "Ⅰ-1（表外音訓）",
          pattern=_alt(K3_DICT), sugg=mapping(K3_DICT),
@@ -1374,7 +1376,7 @@ def lint_text(src: str, profile: str = "standard", kanji: bool = True,
 # 自動で直す規則。明示の一覧で持つ（規則の表の属性から、導かない）。
 # 条件は全部: 直し案が助言でなく一意の文字列／区分が「必須」／文脈で意味が変わらない。
 AUTOFIX = frozenset({
-    "H1", "H2", "H3", "H6", "H7", "H10", "H14", "H17", "H19", "H20", "H21", "H22", "H25", "H27",
+    "H1", "H2", "H6", "H7", "H10", "H14", "H17", "H19", "H20", "H21", "H22", "H25",
     "N1", "N2", "N3", "N4", "N5", "P2",
 })
 # 混在のときだけ、多い方にそろえる規則（区分は推奨）。同数なら、「、」・半角。

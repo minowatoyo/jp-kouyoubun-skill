@@ -1448,23 +1448,22 @@ def test_O1_引用の中は出ない():
     assert not hit("「手続き」という語", "O1")
 
 
-def test_H27_大きい接続があれば若しくはが正しい_もしくはは直せる():
+def test_H27_大きい接続があれば_若しくはの下の段かを確かめる判断():
     f = get("AもしくはBの場合又はCの場合", "H27")
-    assert f and f[0].suggestion == "若しくは" and f[0].severity == "必須"
+    assert f and f[0].severity == "判断" and f[0].advice and "若しくは" in f[0].suggestion
     assert not get("A若しくはBの場合又はCの場合", "H27")
 
 
 def test_H27_大きい接続がなければ判断():
     for t in ("AもしくはBを提出する。", "A若しくはBを提出する。"):
         f = get(t, "H27")
-        assert f and f[0].severity == "判断" and f[0].advice
+        assert f and f[0].severity == "判断" and f[0].advice and "又は" in f[0].suggestion
 
 
-def test_H27_自動で直すのは段階が確かめられたときだけ():
-    fixed, _ = L.fix_text("AもしくはBを提出する。\n")
-    assert "もしくは" in fixed
-    fixed, _ = L.fix_text("AもしくはBの場合又はCの場合\n")
-    assert "若しくは" in fixed
+def test_H27_自動では直さない():
+    for t in ("AもしくはBを提出する。\n", "AもしくはBの場合又はCの場合\n"):
+        fixed, _ = L.fix_text(t)
+        assert fixed == t
 
 
 def test_K3_表外音訓():
@@ -1493,8 +1492,3 @@ def test_H19_動詞の終止形の後の_と共に():
     assert hit("調査を行うと共に、報告する。", "H19")
     assert hit("確認すると共に、公表する。", "H19")
     assert not hit("家族とともに暮らす。", "H19")
-
-
-def test_fix_H3_してほしい():
-    fixed, _ = L.fix_text("説明して欲しい。")
-    assert fixed == "説明してほしい。"
