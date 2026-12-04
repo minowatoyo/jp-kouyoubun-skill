@@ -2,7 +2,7 @@
 
 文化審議会建議「公用文作成の考え方」（令和 4 年 1 月 7 日）に沿って、日本語の文書を書く・書き直す・点検する、Claude Code 用のスキルです。
 
-**状態**: 設計と参照資料まで完成。点検スクリプト（`scripts/kouyoubun_lint.py`）とテストは、未実装です（仕様は `kouyoubun/DESIGN.md`）。スクリプトが無くても、スキルは、手順 2（読んで確かめる）だけで動きます。
+**状態**: スキル本体、参照資料、点検スクリプト（`kouyoubun/scripts/kouyoubun_lint.py`、標準ライブラリだけ）とテスト（`test_kouyoubun_lint.py`）まで完成。表外音訓と、送り仮名の 186 語の検出は、未実装です（`kouyoubun/DESIGN.md` の 4）。
 
 ## 使い方
 
@@ -25,6 +25,8 @@
 | `kouyoubun/references/kengi.md` | 建議の全文（PDF のテキスト層と照合した書き起こし） |
 | `kouyoubun/references/kaisetsu.md` | 解説の全文（機械整形。表の列と縦書きの図に崩れあり） |
 | `kouyoubun/references/kunrei.md` | 訓令「公用文における漢字使用等について」の本文 |
+| `kouyoubun/scripts/kouyoubun_lint.py` | 機械で確かめられる規則の点検（`python3 kouyoubun_lint.py --profile standard 文書.md`） |
+| `kouyoubun/scripts/test_kouyoubun_lint.py` | 点検スクリプトのテスト（`python3 -m pytest -q`） |
 | `kouyoubun/scripts/joyo.txt` | 常用漢字表の字種 2,136 字 |
 | `kouyoubun/DESIGN.md` | 設計と、点検スクリプトの仕様 |
 
