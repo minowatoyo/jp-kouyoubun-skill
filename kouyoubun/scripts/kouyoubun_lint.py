@@ -440,6 +440,16 @@ H22_DICT = {"および": "及び", "または": "又は", "ならびに": "並�
 
 H25_DICT = {"可成り": "かなり", "不図": "ふと", "矢張": "やはり"}
 
+# K3: 常用漢字の字だが、表にない読み（表外音訓）で使われている語。
+K3_DICT = {
+    "活かす": "生かす", "活かし": "生かし", "活かさ": "生かさ", "活かせ": "生かせ",
+    "切り拓く": "切り開く", "切り拓き": "切り開き", "切り拓い": "切り開い", "切り拓か": "切り開か",
+    "切り拓け": "切り開け", "拓く": "開く", "拓き": "開き", "拓い": "開い", "拓か": "開か", "拓け": "開け",
+    "却って": "かえって", "相応しい": "ふさわしい", "相応しく": "ふさわしく",
+    "凡そ": "およそ", "何れ": "いずれ", "挙って": "こぞって", "予て": "かねて",
+    "所為": "せい", "何卒": "なにとぞ",
+}
+
 G1_WORDS = [
     "コンピュータ", "サーバ(?!ント)", "ユーザ(?!ビリティ)", "プリンタ", "フォルダ", "ブラウザ",
     "ドライバ", "エレベータ", "エスカレータ", "モニタ(?!リング)", "センサ(?!ス)", "パラメータ",
@@ -875,6 +885,96 @@ def _y9_sugg(t, m):
     return ("です・ます", True)
 
 
+# ---- 送り仮名の 186 語（O1）と、「若しくは」の段階（H27）---------------------------
+
+# 名詞にしかならない形（動詞の連用形と紛れない）。「省かない形:省いた形」の組。
+O1_NOUN = dict(p.split(":") for p in (
+    "手続き:手続 売り場:売場 置き場:置場 捨て場:捨場 船着き場:船着場 受け皿:受皿 雇い主:雇主 "
+    "日雇い:日雇 持ち家:持家 持ち分:持分 元請け:元請 下請け:下請 前払い:前払 未払い:未払 "
+    "不払い:不払 月払い:月払 見習い:見習 縁組み:縁組 渦巻き:渦巻 缶切り:缶切 栓抜き:栓抜 "
+    "立て札:立札 釣り針:釣針 釣り鐘:釣鐘 釣り銭:釣銭 染め物:染物 飲み物:飲物 買い物:買物 "
+    "贈り物:贈物 催し物:催物 田植え:田植 格付け:格付 期限付き:期限付 条件付き:条件付 "
+    "砂糖漬け:砂糖漬 掛け金:掛金 貸し金:貸金 預かり金:預り金 内払い:内払 切り土:切土 "
+    "盛り土:盛土 帯留め:帯留 折り詰め:折詰 歩留まり:歩留り".split()))
+
+# 動詞の連用形でもある形。名詞として使われていると確かめられたときだけ、指摘する。
+O1_VERBAL = dict(p.split(":") for p in (
+    "取り扱い:取扱い 申し込み:申込み 打ち合わせ:打合せ 組み合わせ:組合せ 取り消し:取消し "
+    "引き渡し:引渡し 受け入れ:受入れ 問い合わせ:問合せ 届け出:届出 申し出:申出 申し入れ:申入れ "
+    "見積もり:見積り 取り締まり:取締り 取り調べ:取調べ 引き継ぎ:引継ぎ 引き取り:引取り "
+    "引き受け:引受け 引き上げ:引上げ 引き下げ:引下げ 払い込み:払込み 払い戻し:払戻し "
+    "払い出し:払出し 繰り越し:繰越し 繰り入れ:繰入れ 差し押さえ:差押え 差し止め:差止め "
+    "差し引き:差引き 積み立て:積立て 積み込み:積込み 立ち入り:立入り 立ち会い:立会い "
+    "話し合い:話合い 付き添い:付添い 乗り換え:乗換え 買い上げ:買上げ 買い入れ:買入れ "
+    "買い取り:買取り 貸し付け:貸付け 貸し出し:貸出し 借り入れ:借入れ 切り替え:切替え "
+    "切り捨て:切捨て 切り上げ:切上げ 取り下げ:取下げ 取り決め:取決め 取り替え:取替え "
+    "取り付け:取付け 取り戻し:取戻し 取り立て:取立て 割り当て:割当て 割り増し:割増し "
+    "読み替え:読替え 呼び出し:呼出し 売り上げ:売上げ 売り出し:売出し 売り渡し:売渡し "
+    "組み立て:組立て 組み入れ:組入れ 据え置き:据置き 備え付け:備付け 見合わせ:見合せ".split()))
+
+_O1_NEXT_NOUN = re.compile(
+    r"(?:[のをがはもへにでとや]|について|に関|に係|上|方法|基準|要領|要綱|規程|規則|規定|方針|窓口"
+    r"|状況|手数料|用紙|期間|期限|先|書|票|額|費|担当|事務|業務|制度|事業|係|課|一覧|案内)")
+_O1_RX = re.compile("|".join(sorted(list(O1_NOUN) + list(O1_VERBAL), key=len, reverse=True)))
+
+
+def fn_o1(ctx: Ctx, rule: Rule) -> List[Hit]:
+    """O1: 186 語の送り仮名（原則型・標準型）。名詞の用法と確かめられたものだけを挙げる。
+    同じ語の省いた形が文書にもあるとき（混在）は推奨、そうでないときは判断。"""
+    clean = ctx.clean
+    hits = []
+    for m in _O1_RX.finditer(clean):
+        w = m.group(0)
+        a, b = m.span()
+        if a in ctx.quoted or a in ctx.foreign:
+            continue
+        if w in O1_NOUN:
+            abbr = O1_NOUN[w]
+        else:
+            abbr = O1_VERBAL[w]
+            prev = clean[a - 1] if a > 0 else ""
+            nxt = clean[b:b + 6]
+            noun = bool(_O1_NEXT_NOUN.match(nxt)) or (prev == "の" and nxt[:1] not in "またてなつ")
+            if not noun:
+                continue  # 動詞かもしれない。迷えば、直さない
+        n_abbr = clean.count(abbr) - (clean.count(w) if abbr in w else 0)
+        mixed = n_abbr > 0  # 同じ語の、省いた形も使っている（混在）
+        hits.append(Hit(a, b, abbr, sev="推奨" if mixed else "判断", fixable=True,
+                        note="名詞の用法。動詞は、省かない" if w in O1_VERBAL
+                        else "動詞でない名詞の語（省いた形が表にある）"))
+    return hits
+
+
+_RE_LARGER_CONJ = re.compile(r"又は|または|或いは|あるいは|並びに|ならびに")
+
+
+def fn_h27(ctx: Ctx, rule: Rule) -> List[Hit]:
+    """H27: 「もしくは」「若しくは」の段階。「若しくは」は、二段階以上の選択の小さい方の接続。
+    同じ文に大きい方の接続（又は・並びに）があれば、「若しくは」が正しい（「もしくは」は直せる）。
+    なければ、一段階の選択かもしれない（「又は」）ので、判断として挙げる。"""
+    clean = ctx.clean
+    hits = []
+    for m in re.finditer(r"もしくは|若しくは", clean):
+        a, b = m.span()
+        if a in ctx.quoted or a in ctx.foreign:
+            continue
+        sent = None
+        for st in ctx.sents:
+            if st.start <= a < st.end:
+                sent = clean[st.start:st.end]
+                break
+        if sent is None:
+            sent = clean[max(0, a - 40):b + 40]
+        if _RE_LARGER_CONJ.search(sent):
+            if m.group(0) == "もしくは":
+                hits.append(Hit(a, b, "若しくは", fixable=True, sev="必須"))
+        else:
+            hits.append(Hit(a, b, "一段階の選択なら「又は」（「若しくは」は、二段階以上の小さい方の接続）",
+                            advice=True, sev="判断",
+                            note="段階を確かめられないときは、直さない"))
+    return hits
+
+
 # ---- 規則の表 ----------------------------------------------------------------
 
 def _h10_sugg(t, m):
@@ -1004,14 +1104,14 @@ RULES: List[Rule] = [
     Rule("H17", "必須", "Ⅰ-1(3)ア", pattern=r"の様(?=[にだなで])|[るたい]様(?=[にだな])",
          sugg=rep(("様", "よう"))),
     Rule("H18", "推奨", "Ⅰ-1(3)ア", pattern=r"(?<=[ぁ-ん])程(?=[ぁ-ん、。])", sugg="ほど"),
-    Rule("H19", "必須", "Ⅰ-1(3)ア", pattern=r"[るい]と共に", sugg=rep(("共", "とも"))),
+    Rule("H19", "必須", "Ⅰ-1(3)ア", pattern=r"[るいうくすつぬむぶぐ]と共に", sugg=rep(("共", "とも"))),
     Rule("H20", "必須", "Ⅰ-1(2)(3)",
          pattern=_alt(H20_DICT), sugg=_h20_sugg, sev_fn=_h20_sev),
     Rule("H21", "必須", "Ⅰ-1(3)ア",
          pattern=r"虞|且つ|但書|(?<=[のるた])(?<!その)外(?=[、はに])"
                  r"|(?<=[のるた])(?<!その)他(?=[、はに]|ない)|に因[るりっ]",
          sugg=_h21_sugg, sev_fn=_h21_sev),
-    Rule("H22", "必須", "Ⅰ-1(3)", pattern=_alt(H22_DICT), prof="○○−",
+    Rule("H22", "必須", "Ⅰ-1(3)", pattern=_alt(k for k in H22_DICT if k != "もしくは"), prof="○○−",
          sugg=mapping(H22_DICT)),
     Rule("H23", "推奨", "訓令 1（2）イ", prof="○○−",
          pattern="(?<![%s])(?:%s)" % (JA, _alt(H23_DICT)), sugg=mapping(H23_DICT)),
@@ -1019,6 +1119,11 @@ RULES: List[Rule] = [
     Rule("H25", "必須", "訓令 1（2）イ", pattern=_alt(H25_DICT), sugg=mapping(H25_DICT)),
     Rule("H26", "必須", "Ⅰ-2", pattern=r"問い合せ|問合わせ",
          sugg="問い合わせ（公用文の名詞は「問合せ」）"),
+    Rule("H27", "必須", "Ⅰ-1(3)ア", kind="func", fn=fn_h27, prof="○○−"),
+    Rule("O1", "推奨", "Ⅰ-2", kind="func", fn=fn_o1, prof="○○−"),
+    Rule("K3", "必須", "Ⅰ-1（表外音訓）",
+         pattern=_alt(K3_DICT), sugg=mapping(K3_DICT),
+         note="表にない読み（表外音訓）。常用漢字の字でも、使わない"),
 
     # ---- N: 数字（Ⅰ-4）
     Rule("N1", "必須", "Ⅰ-4-ケ", pattern=r"[0-9０-９]+[ \t]?[ヶヵケカ箇](?:月|所|国|年|条|村)",
@@ -1269,7 +1374,7 @@ def lint_text(src: str, profile: str = "standard", kanji: bool = True,
 # 自動で直す規則。明示の一覧で持つ（規則の表の属性から、導かない）。
 # 条件は全部: 直し案が助言でなく一意の文字列／区分が「必須」／文脈で意味が変わらない。
 AUTOFIX = frozenset({
-    "H1", "H2", "H6", "H7", "H10", "H14", "H17", "H19", "H20", "H21", "H22", "H25",
+    "H1", "H2", "H3", "H6", "H7", "H10", "H14", "H17", "H19", "H20", "H21", "H22", "H25", "H27",
     "N1", "N2", "N3", "N4", "N5", "P2",
 })
 # 混在のときだけ、多い方にそろえる規則（区分は推奨）。同数なら、「、」・半角。
@@ -1281,7 +1386,8 @@ AUTOFIX_SKIP_TEXT: Dict[str, frozenset] = {
 }
 _MAX_FIX_PASSES = 8
 
-_RE_PROTECT = re.compile(r"</?[A-Za-z][^<>\n]*>|^[ \t]*\[[^\]\n]+\]:[^\n]*|(?:https?|ftp)://\S+", re.M)
+# 訂正のお知らせの「正：」「誤：」の行は、引用なので、字幅も直さない
+_RE_PROTECT = re.compile(r"^[ \t]*[（(]?[正誤][）)]?[ \t]*[:：][^\n]*|</?[A-Za-z][^<>\n]*>|^[ \t]*\[[^\]\n]+\]:[^\n]*|(?:https?|ftp)://\S+", re.M)
 
 
 def _protected(text: str) -> Set[int]:
@@ -1423,6 +1529,29 @@ def fix_text(src: str, profile: str = "standard", max_sentence: int = 60):
     return text, log
 
 
+# 敬語の回数（文書全体。「 」の中と、外国語の行を除く）。「いたします」「おります」を直すのは、3 回以上のとき。
+_KEIGO_WORDS = (
+    ("いたします（活用形を含む）", re.compile(r"(?:いたし|致し)(?=ま[すしせ])")),
+    ("おります（活用形を含む）", re.compile(r"(?<=[てでがはもに])おり(?=ま[すしせ])")),
+    ("ございます（活用形を含む）", re.compile(r"ございま[すしせ]")),
+    ("（さ）せていただく（活用形を含む）", re.compile(r"(?<=[さわかがまらたなば])せていただ[きくけこい]")),
+)
+
+
+def keigo_stats(src: str) -> List[dict]:
+    """敬語の語ごとに、文書全体での回数と、行を返す。[{word, count, lines, over}]。
+    over は、3 回以上（多用。直す対象）か。"""
+    ctx = Ctx(src, "standard", False, 60, None)
+    out = []
+    for name, rx in _KEIGO_WORDS:
+        poss = [m.start() for m in rx.finditer(ctx.clean)
+                if m.start() not in ctx.quoted and m.start() not in ctx.foreign]
+        out.append({"word": name, "count": len(poss), "lines": ctx.lines_of(poss),
+                    "over": len(poss) >= 3})
+    return out
+
+
+
 def summarize(findings: List[Finding]) -> Dict[str, int]:
     s = {k: 0 for k in SEVERITIES}
     for f in findings:
@@ -1529,6 +1658,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--fix-log", metavar="LOG",
                     help="--fix で当てた変更を、JSON で LOG に書く（--fix と一緒に使う）。"
                          "--changes と使うときは、LOG を読んで、規則・項番・区分を引き継ぐ")
+    ap.add_argument("--stats", action="store_true",
+                    help="敬語（いたします・おります・ございます・（さ）せていただく）の回数を、文書全体で数えて出す。"
+                         "「 」の中は数えない。3 回以上が多用（他の点検はしない）")
     ap.add_argument("--changes", nargs=2, metavar=("元", "後"),
                     help="元と後の差分を、行ごとの変更の記録にして出す（行の数が違えばエラー）")
     args = ap.parse_args(argv)
@@ -1576,6 +1708,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, UnicodeDecodeError) as e:
         print("入力を読めません: %s" % e, file=sys.stderr)
         return 2
+
+    if args.stats:
+        st = keigo_stats(src)
+        if args.format == "json":
+            sys.stdout.write(json.dumps({"keigo": st}, ensure_ascii=False, indent=2) + "\n")
+        else:
+            for e in st:
+                sys.stdout.write("%s: %d 回%s 行: %s\n" % (
+                    e["word"], e["count"], "（多用）" if e["over"] else "",
+                    _fmt_lines(e["lines"]) if e["lines"] else "-"))
+        return 0
 
     joyo = None
     if not args.no_kanji:

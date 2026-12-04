@@ -59,7 +59,7 @@ def test_規則の表は1規則1項目():
 
 def test_仕様の規則IDが全てある():
     want = ("K1 K2 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15 H16 H17 H18 H19 H20 H21 "
-            "H22 H23 H24 H25 H26 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
+            "H22 H23 H24 H25 H26 H27 O1 K3 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
             "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 Y15 Y16 Y17 S1 S1b S2 S3 S4 S5 S6 S7").split()
     assert sorted(want) == sorted(L.RULE_IDS)
 
@@ -1413,3 +1413,88 @@ def test_changes_cli(tmp_path):
     assert r.returncode == 0
     d = json.loads(r.stdout)
     assert d["count"] == 1 and d["changes"][0]["rule"] == "H1"
+
+
+# ---------------------------------------------------------------------------
+# 評価報告の弱点の反映（O1・H27・K3・正誤の引用・敬語の回数）
+# ---------------------------------------------------------------------------
+
+def test_O1_名詞にしかならない語は挙げる():
+    f = get("受付は、手続きが必要です。", "O1")
+    assert [x.suggestion for x in f] == ["手続"]
+
+
+def test_O1_動詞の連用形は挙げない():
+    assert not hit("書類を適切に取り扱い、保管する。", "O1")
+    assert not hit("窓口で申し込みたい方は、", "O1")
+
+
+def test_O1_名詞の用法は挙げる():
+    f = get("個人情報の取り扱いについて定める。", "O1")
+    assert f and f[0].suggestion == "取扱い"
+    assert hit("申し込みの方法は次のとおり。", "O1")
+
+
+def test_O1_省いた形も使っていれば推奨_そうでなければ判断():
+    assert get("手続きと手続を行う。", "O1")[0].severity == "推奨"
+    assert get("個人情報の取り扱いについて定める。", "O1")[0].severity == "判断"
+
+
+def test_O1_やさしい型では出ない():
+    assert not hit("手続きの方法", "O1", "plain")
+
+
+def test_O1_引用の中は出ない():
+    assert not hit("「手続き」という語", "O1")
+
+
+def test_H27_大きい接続があれば若しくはが正しい_もしくはは直せる():
+    f = get("AもしくはBの場合又はCの場合", "H27")
+    assert f and f[0].suggestion == "若しくは" and f[0].severity == "必須"
+    assert not get("A若しくはBの場合又はCの場合", "H27")
+
+
+def test_H27_大きい接続がなければ判断():
+    for t in ("AもしくはBを提出する。", "A若しくはBを提出する。"):
+        f = get(t, "H27")
+        assert f and f[0].severity == "判断" and f[0].advice
+
+
+def test_H27_自動で直すのは段階が確かめられたときだけ():
+    fixed, _ = L.fix_text("AもしくはBを提出する。\n")
+    assert "もしくは" in fixed
+    fixed, _ = L.fix_text("AもしくはBの場合又はCの場合\n")
+    assert "若しくは" in fixed
+
+
+def test_K3_表外音訓():
+    f = get("力を活かす。道を切り拓く。", "K3")
+    assert [x.suggestion for x in f] == ["生かす", "切り開く"]
+    assert not hit("活用する。開拓する。", "K3")
+
+
+def test_正誤の行は自動で直さない():
+    src = "誤：12000円\n正：12,000円\n本文は5000円。\n"
+    fixed, _ = L.fix_text(src)
+    assert "誤：12000円" in fixed
+    assert "5,000円" in fixed
+
+
+def test_敬語の回数は文書全体で数える():
+    src = "案内いたします。\n\n受付いたします。\n\nご連絡いたします。\n「いたします」と述べた。\n"
+    st = {e["word"].split("（")[0]: e for e in L.keigo_stats(src)}
+    assert st["いたします"]["count"] == 3 and st["いたします"]["over"]
+    assert st["いたします"]["lines"] == [1, 3, 5]
+    st2 = {e["word"].split("（")[0]: e for e in L.keigo_stats("案内いたします。\n「受付いたします」。\n")}
+    assert st2["いたします"]["count"] == 1 and not st2["いたします"]["over"]
+
+
+def test_H19_動詞の終止形の後の_と共に():
+    assert hit("調査を行うと共に、報告する。", "H19")
+    assert hit("確認すると共に、公表する。", "H19")
+    assert not hit("家族とともに暮らす。", "H19")
+
+
+def test_fix_H3_してほしい():
+    fixed, _ = L.fix_text("説明して欲しい。")
+    assert fixed == "説明してほしい。"
