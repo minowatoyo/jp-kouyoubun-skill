@@ -779,3 +779,25 @@ def test_h20_ouka_is_not_flagged():
 def test_h20_verb_forms_of_hyogai_kanji_are_flagged():
     for s in ("夢が叶う。", "肩を叩く。", "目的を謳う。"):
         assert hit(s, "H20"), s
+
+
+# --- 自治体文書の試験で見つけた誤検出の回帰試験 -------------------------------
+
+def test_k1_skips_foreign_line():
+    t = "这是一个关于福冈县的多语言说明页面，请参考日语页面。\n"
+    assert not hit(t, "K1", "plain")
+
+
+def test_p1_skips_foreign_line():
+    t = "这是一个说明页面，请参考日语页面，谢谢。\n参照、お願いします。\n"
+    assert not hit(t, "P1", "standard")
+
+
+def test_s4_ignores_question_lines():
+    t = "Ｑ１ 手続きについて知りたい。\n手続きは、窓口で行います。申請書を提出してください。\n"
+    assert not hit(t, "S4", "plain")
+
+
+def test_s4_kudasai_kanji_is_keitai():
+    t = "手続きについて教えて下さい。\n窓口で受け付けます。\n"
+    assert not hit(t, "S4", "plain")

@@ -221,6 +221,13 @@ class Ctx:
         self.sents = split_sentences(self.clean)
         self.keitai, self.joutai = classify_sentences(self.sents)
         self._h_cover: Optional[Set[int]] = None
+        # 仮名がない長い行（中国語・英語などの多言語ページ）は、和文の規則の対象にしない。
+        self.foreign: Set[int] = set()
+        pos = 0
+        for ln in self.clean.split("\n"):
+            if len(ln.strip()) >= 10 and not re.search("[ぁ-んァ-ヶ]", ln):
+                self.foreign.update(range(pos, pos + len(ln)))
+            pos += len(ln) + 1
 
     def locate(self, pos: int) -> Tuple[int, int]:
         """位置 → (行, 桁)。どちらも 1 始まり。"""
@@ -451,7 +458,7 @@ def fn_k1(ctx: Ctx, rule: Rule) -> List[Hit]:
     for i, ch in enumerate(ctx.clean):
         if ord(ch) < 0x3400 or ch in ctx.joyo or ch in K2_MAP:
             continue
-        if i in cover or not _is_cjk_unified(ch):
+        if i in cover or i in ctx.foreign or not _is_cjk_unified(ch):
             continue
         occ.setdefault(ch, []).append(i)
     hits = []
@@ -486,8 +493,9 @@ def fn_n6(ctx: Ctx, rule: Rule) -> List[Hit]:
 
 def fn_p1(ctx: Ctx, rule: Rule) -> List[Hit]:
     """P1: 「、」と、和文の直後の「，」の両方がある。少ない方を列挙する。"""
-    touten = [m.start() for m in re.finditer("、", ctx.clean)]
-    comma = [m.start() for m in re.finditer("(?<=[%s])，" % JA, ctx.clean)]
+    touten = [m.start() for m in re.finditer("、", ctx.clean) if m.start() not in ctx.foreign]
+    comma = [m.start() for m in re.finditer("(?<=[%s])，" % JA, ctx.clean)
+             if m.start() not in ctx.foreign]
     if not touten or not comma:
         return []
     minor, name = (touten, "、") if len(touten) < len(comma) else (comma, "，")
@@ -568,7 +576,8 @@ def fn_s3(ctx: Ctx, rule: Rule) -> List[Hit]:
     return hits
 
 
-_RE_KEITAI = re.compile(r"(?:です|ます|ました|でした|ません|ましょう|でしょう|ください)$")
+_RE_KEITAI = re.compile(r"(?:です|ます|ました|でした|ません|ましょう|でしょう|ください|下さい)$")
+_RE_QLINE = re.compile(r"^\s*(?:[QＱ質問]|問)[.．:：\s　0-9０-９]")
 _RE_JOUTAI = re.compile(r"[るうくぐすつぬぶむたいだ]$")
 
 
@@ -581,6 +590,8 @@ def classify_sentences(sents: List[Sentence]):
     keitai: List[Sentence] = []
     joutai: List[Sentence] = []
     for s in sents:
+        if s.term == "？" or _RE_QLINE.match(s.body):
+            continue  # 問いの文（Ｑ＆Ａの質問など）は、文体の混在に数えない
         b = re.sub(r"[かねよ]$", "", s.body.rstrip())
         if _RE_KEITAI.search(b):
             keitai.append(s)
