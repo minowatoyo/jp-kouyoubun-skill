@@ -801,3 +801,31 @@ def test_s4_ignores_question_lines():
 def test_s4_kudasai_kanji_is_keitai():
     t = "手続きについて教えて下さい。\n窓口で受け付けます。\n"
     assert not hit(t, "S4", "plain")
+
+
+def test_s3_ignores_non_particle_no():
+    assert not hit("その内容の正確性を保証するものではありません。", "S3", "plain")
+    assert not hit("介護保険のサービスはどのようなものですか。", "S3", "plain")
+
+
+def test_s3_still_hits_particles():
+    assert hit("本年の当課の取組の中心は、文化の振興である。", "S3", "plain")
+    assert hit("子どもの医療の費用の助成を行います。", "S3", "plain")
+
+
+def test_s4_ignores_wish_questions():
+    t = "国民年金の納付状況を知りたい。\n窓口で確認できます。年金事務所でも確認できます。\n"
+    assert not hit(t, "S4", "plain")
+
+
+def test_s4_still_hits_real_mix():
+    t = "窓口で確認できます。年金事務所でも確認できます。\n手続は不要である。\n"
+    assert hit(t, "S4", "plain")
+
+
+def test_s4_ignores_ka_questions():
+    t = "感染した場合はどうすればいいか。\n保健所に相談してください。療養期間は５日です。\n"
+    assert not hit(t, "S4", "plain")
+    # 「ですか」「ますか」は、敬体のまま数える
+    t2 = "申請はできますか。\n申請は不要である。手続は窓口で行う。\n"
+    assert hit(t2, "S4", "plain")

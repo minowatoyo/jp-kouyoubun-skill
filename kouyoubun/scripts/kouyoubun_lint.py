@@ -565,11 +565,16 @@ def fn_s2(ctx: Ctx, rule: Rule) -> List[Hit]:
 _RE_S3 = re.compile(r"[^の、。\n]{1,12}の[^の、。\n]{1,12}の[^の、。\n]{1,12}の")
 
 
+# 助詞でない「の」（この・その・あの・どの、もの、ので・のに・のみ）は、数えない。
+# 「子どもの」の「もの」は、助詞の「の」なので残す。
+_RE_S3_MASK = re.compile(r"(?<=[こそあど])の|(?<!ども)(?<=も)の|の(?=[でにみ])")
+
+
 def fn_s3(ctx: Ctx, rule: Rule) -> List[Hit]:
-    """S3: 「の」が 3 回以上、読点・句点を挟まずに続く。"""
+    """S3: 助詞の「の」が 3 回以上、読点・句点を挟まずに続く。"""
     hits = []
     for s in ctx.sents:
-        m = _RE_S3.search(s.text)
+        m = _RE_S3.search(_RE_S3_MASK.sub("＿", s.text))
         if m:
             hits.append(Hit(s.start + m.start(), s.start + m.end(),
                             "動詞を使う言い方に", advice=True))
@@ -578,13 +583,15 @@ def fn_s3(ctx: Ctx, rule: Rule) -> List[Hit]:
 
 _RE_KEITAI = re.compile(r"(?:です|ます|ました|でした|ません|ましょう|でしょう|ください|下さい)$")
 _RE_QLINE = re.compile(r"^\s*(?:[QＱ質問]|問)[.．:：\s　0-9０-９]")
+_RE_WISH = re.compile(r"(?:たい|ほしい|欲しい)$")
 _RE_JOUTAI = re.compile(r"[るうくぐすつぬぶむたいだ]$")
 
 
 def classify_sentences(sents: List[Sentence]):
     """文を、敬体・常体に分ける。体言止め・括弧で終わる文は、どちらにも入れない。
 
-    敬体: 文末が です・ます・ました・でした・ません・ましょう・でしょう・ください。
+    敬体: 文末が です・ます・ました・でした・ません・ましょう・でしょう・ください（下さい）。
+    除外: 「？」で終わる文、Ｑ・問で始まる文、「〜たい」「〜ほしい」「〜か」で終わる常体の文（質問の形）。
     常体: 終端記号があり、文末が動詞・形容詞・助動詞の形（仮名）で終わる。
     """
     keitai: List[Sentence] = []
@@ -595,6 +602,8 @@ def classify_sentences(sents: List[Sentence]):
         b = re.sub(r"[かねよ]$", "", s.body.rstrip())
         if _RE_KEITAI.search(b):
             keitai.append(s)
+        elif _RE_WISH.search(b) or s.body.rstrip().endswith("か"):
+            continue  # 「〜を知りたい。」「〜てほしい。」「〜いいか。」は、質問の形。文体の混在に数えない
         elif s.term and _RE_JOUTAI.search(b):
             joutai.append(s)
     return keitai, joutai
