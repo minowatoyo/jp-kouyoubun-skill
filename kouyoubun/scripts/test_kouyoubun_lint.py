@@ -59,7 +59,7 @@ def test_規則の表は1規則1項目():
 
 def test_仕様の規則IDが全てある():
     want = ("K1 K2 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15 H16 H17 H18 H19 H20 H21 "
-            "H22 H23 H24 H25 H26 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
+            "H22 H23 H24 H25 H26 H27 N1 N2 N3 N4 N5 N6 N7 N8 P1 P2 P3 P4 P5 P6 P7 P8 P9 G1 G2 "
             "Y1 Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 Y10 Y11 Y12 Y13 Y14 Y15 Y16 Y17 S1 S1b S2 S3 S4 S5 S6 S7").split()
     assert sorted(want) == sorted(L.RULE_IDS)
 
@@ -1413,3 +1413,10 @@ def test_changes_cli(tmp_path):
     assert r.returncode == 0
     d = json.loads(r.stdout)
     assert d["count"] == 1 and d["changes"][0]["rule"] == "H1"
+
+
+def test_H27_もしくはは自動で直さず判断で指摘する():
+    assert hit("Ａもしくは Ｂ", "H27", "standard")
+    assert not hit("Ａもしくは Ｂ", "H27", "plain")
+    assert not hit("Ａもしくは Ｂ", "H22", "standard")
+    assert "H27" not in L.AUTOFIX
