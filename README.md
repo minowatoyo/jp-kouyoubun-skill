@@ -60,7 +60,8 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 
 | ファイル | 内容 |
 |---|---|
-| `kouyoubun/SKILL.md` | 手順、三つの型（原則型・標準型・やさしい型）、書くときの基準 |
+| `kouyoubun/SKILL.md` | 手順、三つの型（原則型・標準型・やさしい型）、直しすぎない、出力の形 |
+| `kouyoubun/references/kaku-tenken.md` | 書くときの基準と、点検の進め方。書く・書き直す・点検するときに全部を読む |
 | `kouyoubun/references/hyoki.md` | 表記の規則（漢字・仮名、送り仮名、外来語、数字、符号） |
 | `kouyoubun/references/yougo.md` | 用語の規則（法令用語、専門用語、外来語、曖昧さ、冗長さ、敬語、配慮） |
 | `kouyoubun/references/bun-kousei.md` | 考え方、文体、標題・見出し、文の書き方、構成 |
