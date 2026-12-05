@@ -1641,7 +1641,17 @@ def changes_between(before: str, after: str, log: Optional[List[dict]] = None) -
     return out
 
 
+def _use_utf8_streams() -> None:
+    """Windows の既定の文字コード（cp932 など）で、出力・入力が崩れないように、UTF-8 にする。"""
+    for s in (sys.stdout, sys.stderr, sys.stdin):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    _use_utf8_streams()
     ap = argparse.ArgumentParser(
         description="公用文の点検（機械で確かめられる規則だけ。出力は候補で、採否は読む人が決める）")
     ap.add_argument("file", metavar="FILE", nargs="?", help="点検する文書。「-」で標準入力")
