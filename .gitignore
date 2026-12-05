@@ -2,7 +2,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# 評価の作業場（原文・添削文・個票を含む。リポジトリに入れない）
-tools/eval/r6/
-tools/eval/r6_round4/
-tools/eval/frames/
+# 評価の記録と道具は、リポジトリの外（../jp-kouyoubun-private/）に置く。戻すときのための除外
+tools/
+docs/
