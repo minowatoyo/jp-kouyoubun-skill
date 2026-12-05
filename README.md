@@ -67,7 +67,6 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 | `kouyoubun/references/kengi.md` | 建議の全文（PDF のテキスト層と照合した書き起こし） |
 | `kouyoubun/references/kaisetsu.md` | 解説の全文（機械整形。表の列と縦書きの図に崩れあり） |
 | `kouyoubun/references/kunrei.md` | 訓令「公用文における漢字使用等について」の本文 |
-| `kouyoubun/references/tenken-D.md` | 手順 D（添削）の細則。添削のときは、最初に全部を読む |
 | `kouyoubun/scripts/kouyoubun_lint.py` | 機械で確かめられる規則の点検（`python3 kouyoubun_lint.py --profile standard 文書.md`） |
 | `kouyoubun/scripts/test_kouyoubun_lint.py` | 点検スクリプトのテスト（`python3 -m pytest -q`） |
 | `kouyoubun/scripts/joyo.txt` | 常用漢字表の字種 2,136 字 |
