@@ -65,6 +65,7 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 | `kouyoubun/references/yougo.md` | 用語の規則（法令用語、専門用語、外来語、曖昧さ、冗長さ、敬語、配慮） |
 | `kouyoubun/references/bun-kousei.md` | 考え方、文体、標題・見出し、文の書き方、構成 |
 | `kouyoubun/references/kengi.md` | 建議の全文（PDF のテキスト層と照合した書き起こし） |
+| `kouyoubun/references/tenken-D.md` | 手順 D（添削）の細則。添削のときは、最初に全部を読む |
 | `kouyoubun/references/kaisetsu.md` | 解説の全文（機械整形。表の列と縦書きの図に崩れあり） |
 | `kouyoubun/references/kunrei.md` | 訓令「公用文における漢字使用等について」の本文 |
 | `kouyoubun/scripts/kouyoubun_lint.py` | 機械で確かめられる規則の点検（`python3 kouyoubun_lint.py --profile standard 文書.md`） |
