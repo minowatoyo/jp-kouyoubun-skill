@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+desktop.ini
 
 # 評価の記録と道具は、リポジトリの外（../jp-kouyoubun-private/）に置く。戻すときのための除外
 tools/

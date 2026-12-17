@@ -1,0 +1,7 @@
+interface:
+  display_name: "公用文作成・点検（kouyoubun）"
+  short_description: "「公用文作成の考え方」に沿って日本語文書を書く・書き直す・点検・添削する"
+  default_prompt: "$kouyoubun を使って、この文書を公用文の書き方に沿って点検・添削してください。"
+
+policy:
+  allow_implicit_invocation: true

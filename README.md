@@ -1,6 +1,8 @@
 # kouyoubun-skill
 
-文部科学省文化審議会建議「公用文作成の考え方」（令和 4 年 1 月 7 日）に沿って、日本語の文書を書く・書き直す・点検する、Claude Code 用のスキルです。
+文部科学省文化審議会建議「公用文作成の考え方」（令和 4 年 1 月 7 日）に沿って、日本語の文書を書く・書き直す・点検する・添削するスキルです。Claude Code・Gemini Antigravity・OpenAI Codex などの AI エージェントで使えます。
+
+- **ツールを入れず、チャット画面に貼り付けて使いたいとき**: デジタル庁「源内」のチャットや、ChatGPT・Gemini・Claude のウェブ画面などにそのまま貼り付けて使える**単一プロンプト版**は、別リポジトリ **https://github.com/minowatoyo/jp-kouyoubun-prompt** を見てください。
 
 **状態**: スキル本体、参照資料、点検スクリプト（`kouyoubun/scripts/kouyoubun_lint.py`、標準ライブラリだけ）とテスト（`test_kouyoubun_lint.py`）まで完成。送り仮名の 186 語（O1）、「若しくは」の段階（H27）、表外音訓の一部（K3）、敬語の回数（`--stats`）にも対応しました。評価の記録と道具は、このリポジトリには入れていません。
 
@@ -10,9 +12,11 @@
 
 | 方法 | 手順 |
 |---|---|
-| プロジェクトごと | `kouyoubun/` を、プロジェクトの `.claude/skills/` に置く（`.claude/skills/kouyoubun/SKILL.md` になる） |
-| 自分の全部のプロジェクト | `kouyoubun/` を、`~/.claude/skills/` に置く |
-| スキルを使わず、点検だけ | `kouyoubun/scripts/kouyoubun_lint.py` だけを取り出して実行する（Python 3、標準ライブラリのみ。`joyo.txt` を同じ場所に置く） |
+| Claude Code | `kouyoubun/` を、プロジェクトの `.claude/skills/`（全体なら `~/.claude/skills/`）に置く（`.../skills/kouyoubun/SKILL.md` になる） |
+| Gemini Antigravity | `kouyoubun/` を、プロジェクトの `.agents/skills/`（全体なら `~/.gemini/config/skills/` 又は `~/.agents/skills/`）に置く |
+| OpenAI Codex | `kouyoubun/` を、プロジェクトの `.codex/skills/`（全体なら `~/.codex/skills/`）に置く |
+| Skills CLI（一括） | `npx skills add minowatoyo/jp-kouyoubun-skill -g` を実行する |
+| スキルを使わず、点検だけ | `kouyoubun/scripts/kouyoubun_lint.py` だけを取り出して実行する（Python 3、標準ライブラリのみ。`joyo.txt` を同じ場所に置く。Windows では `python3` の代わりに `python`） |
 
 ### 2. 頼み方
 
@@ -61,6 +65,7 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 | ファイル | 内容 |
 |---|---|
 | `kouyoubun/SKILL.md` | 手順、三つの型（原則型・標準型・やさしい型）、直しすぎない、出力の形 |
+| `kouyoubun/agents/openai.yaml` | OpenAI Codex 用の表示名・説明の設定 |
 | `kouyoubun/references/kaku-tenken.md` | 書くときの基準と、点検の進め方。書く・書き直す・点検するときに全部を読む |
 | `kouyoubun/references/hyoki.md` | 表記の規則（漢字・仮名、送り仮名、外来語、数字、符号） |
 | `kouyoubun/references/yougo.md` | 用語の規則（法令用語、専門用語、外来語、曖昧さ、冗長さ、敬語、配慮） |

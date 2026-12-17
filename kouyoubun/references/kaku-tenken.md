@@ -38,7 +38,7 @@
 
 ## 点検の進め方
 
-1. **機械で確かめる。** `scripts/kouyoubun_lint.py` があれば、実行する。
+1. **機械で確かめる。** `scripts/kouyoubun_lint.py` があれば、実行する（Windows では `python3` の代わりに `python`）。
 
    ```
    python3 scripts/kouyoubun_lint.py --profile standard 文書.md
