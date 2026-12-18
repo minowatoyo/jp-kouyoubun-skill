@@ -24,15 +24,15 @@
 
 ### 2. 頼み方
 
-文書の種類（告示・通知等／記録・公開資料等／解説・広報等）か、型（原則型・標準型・やさしい型）を言うと、確実です。言わないときは、建議の「公用文の分類例」に当てはめて、文書の種類から選びます。
+文書の種類（告示・通知等／記録・公開資料等／解説・広報等）か、型（原則型・標準型・読みやすさ型）を言うと、確実です。言わないときは、建議の「公用文の分類例」に当てはめて、文書の種類から選びます。
 
 | やりたいこと | 頼み方の例 |
 |---|---|
 | 書く | 「公用文で、説明会の開催案内を書いて。読み手は住民。」 |
-| 直す | 「この文章を、公用文の書き方に直して（やさしい型で）。」 |
+| 直す | 「この文章を、公用文の書き方に直して（読みやすさ型で）。」 |
 | 点検する | 「この通知案を、原則型で点検して。直さず、指摘だけ。」 |
 
-文書の種類と型: 告示・通知等（告示・通知・規程・要綱）→ 原則型 ／ 記録・公開資料等（議事録・報道発表・統計・白書・報告書）→ 標準型 ／ 解説・広報等（住民向けの案内・Ｑ＆Ａ・広報）→ やさしい型。
+文書の種類と型: 告示・通知等（告示・通知・規程・要綱）→ 原則型 ／ 記録・公開資料等（議事録・報道発表・統計・白書・報告書）→ 標準型 ／ 解説・広報等（住民向けの案内・Ｑ＆Ａ・広報）→ 読みやすさ型。
 
 ### 3. 点検スクリプトを、直接使う
 
@@ -43,7 +43,7 @@ cat 文書.md | python3 kouyoubun/scripts/kouyoubun_lint.py --profile strict -
 python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md --fix-log 記録.json 文書.md
 ```
 
-- `--profile`: `strict`（原則型）／`standard`（標準型）／`plain`（やさしい型）。
+- `--profile`: `strict`（原則型）／`standard`（標準型）／`plain`（読みやすさ型）。
 - `--format`: `text`（既定）／`json`。`--no-kanji`: 表外漢字の点検を省く。`--max-sentence N`: 長い文の目安の字数。
 - `--fix OUT`: 置換が一意に決まる直し（`下さい→ください`、`3ヶ月→3か月` など。一覧は `kouyoubun/DESIGN.md` の 2.6）と、混在の統一（多い方へ）だけを当てた全文を、OUT に書く。入力は書き換えない。何度かけても、結果は同じ。`--fix-log LOG` で、当てた変更を JSON で記録する。標準出力は、直した後に残った指摘。改行（CRLF・LF）は、行ごとに保つ。「 」『 』の中は触らない。数字・英字の字幅は、全角→半角の向きだけで、全角 1 桁・半角 2 桁以上の使い分けや、全角の大文字の略語は、混在としない。`--changes 元 後 [--fix-log LOG]` は、2 つの文書の差分を、行ごとの変更の記録（JSON）にする。`--stats` は、敬語（いたします・おります・ございます・（さ）せていただく）の回数を、文書全体で数えて出す（3 回以上が多用）。`--kind speech` は、発言の記録（会見録など）として、用語・敬語・文体・文の長さの指摘を、判断にする（既定は、標題の語などで自動）。
 
@@ -64,11 +64,19 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 - 表外音訓は、辞書の語（K3）だけ。「186 語の送り仮名」は、省かない形を辞書にした 105 語（O1）だけで、動詞と紛れる語は、名詞と確かめられたときだけ挙げます。
 - 自治体の広報・Ｑ＆Ａのページには、`--profile plain` が向きます（試験の結果は `kouyoubun/DESIGN.md` の末尾）。
 
+## 対象外（法令・条例）
+
+法令（法律・政令・省令・規則）と条例は、このスキルでは**直しません**。条文は、引用として、そのまま扱います。
+
+- 建議は、公用文の表記を法令に合わせるのを原則としています（基本的な考え方 1（2）ア）。法令は、他の文書が従う側の基準です。
+- 法令の書き方（法制執務）は、建議の範囲外です。条例は、建議に出てきません。このスキルは、建議にない規則を持ちません。
+- 条例の案は、各自治体の法制担当と、例規の作成要領で確かめてください。
+
 ## 中身
 
 | ファイル | 内容 |
 |---|---|
-| `kouyoubun/SKILL.md` | 手順、三つの型（原則型・標準型・やさしい型）、直しすぎない、出力の形 |
+| `kouyoubun/SKILL.md` | 手順、文書の種類と三つの型（原則型・標準型・読みやすさ型）、直しすぎない、誤字の確認、出力の形 |
 | `kouyoubun/agents/openai.yaml` | OpenAI Codex 用の表示名・説明の設定 |
 | `kouyoubun/references/kaku-tenken.md` | 書くときの基準と、点検の進め方。書く・書き直す・点検するときに全部を読む |
 | `kouyoubun/references/hyoki.md` | 表記の規則（漢字・仮名、送り仮名、外来語、数字、符号） |
@@ -79,7 +87,8 @@ python3 kouyoubun/scripts/kouyoubun_lint.py --profile standard --fix 出力.md -
 | `kouyoubun/references/kaisetsu.md` | 解説の全文（機械整形。表の列と縦書きの図に崩れあり） |
 | `kouyoubun/references/kunrei.md` | 訓令「公用文における漢字使用等について」の本文 |
 | `kouyoubun/scripts/kouyoubun_lint.py` | 機械で確かめられる規則の点検（`python3 kouyoubun_lint.py --profile standard 文書.md`） |
-| `kouyoubun/scripts/test_kouyoubun_lint.py` | 点検スクリプトのテスト（`python3 -m pytest -q`） |
+| `kouyoubun/scripts/kouyoubun_quotecheck.py` | 誤字の確認の一部。報告に引いた語が、元の文書の字面と合っているかの照合（`python3 kouyoubun_quotecheck.py 報告.md 元の文書.txt`） |
+| `kouyoubun/scripts/test_kouyoubun_lint.py`、`test_kouyoubun_quotecheck.py` | 二つのスクリプトのテスト（`python3 -m pytest -q`） |
 | `kouyoubun/scripts/joyo.txt` | 常用漢字表の字種 2,136 字 |
 | `kouyoubun/DESIGN.md` | 設計と、点検スクリプトの仕様 |
 

@@ -1440,7 +1440,7 @@ def test_O1_省いた形も使っていれば推奨_そうでなければ判断(
     assert get("個人情報の取り扱いについて定める。", "O1")[0].severity == "判断"
 
 
-def test_O1_やさしい型では出ない():
+def test_O1_読みやすさ型では出ない():
     assert not hit("手続きの方法", "O1", "plain")
 
 

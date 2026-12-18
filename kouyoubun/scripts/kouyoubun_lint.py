@@ -1656,7 +1656,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="公用文の点検（機械で確かめられる規則だけ。出力は候補で、採否は読む人が決める）")
     ap.add_argument("file", metavar="FILE", nargs="?", help="点検する文書。「-」で標準入力")
     ap.add_argument("--profile", choices=PROFILES, default="standard",
-                    help="strict=原則型、standard=標準、plain=やさしい型（既定: standard）")
+                    help="strict=原則型、standard=標準、plain=読みやすさ型（既定: standard）")
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--no-kanji", action="store_true", help="表外漢字の点検（K 系）を止める")
     ap.add_argument("--max-sentence", type=int, default=60, metavar="N",
