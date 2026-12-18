@@ -1,0 +1,3 @@
+# GitHub の ZIP（Download ZIP）に、試験ファイルを入れない（試験は subprocess で自分のスクリプトを呼ぶため、検査ソフトに目を付けられやすい）
+kouyoubun/scripts/test_*.py export-ignore
+.gitignore export-ignore
